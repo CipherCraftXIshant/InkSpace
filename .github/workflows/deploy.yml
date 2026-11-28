@@ -41,9 +41,20 @@ jobs:
 
       - name: Build static site with repository base path
         run: |
+          if [ -z "$VITE_API_URL" ]; then
+            echo "Configure the VITE_API_URL Actions variable before deploying." >&2
+            exit 1
+          fi
+          if [ -z "$VITE_GOOGLE_CLIENT_ID" ]; then
+            echo "Configure the VITE_GOOGLE_CLIENT_ID Actions variable before deploying." >&2
+            exit 1
+          fi
           VITE_BASE_PATH="/${{ github.event.repository.name }}/" npm run build
           # Ensure direct route navigation works on GitHub Pages
           cp dist/index.html dist/404.html
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
 
       - name: Upload Pages Artifact
         uses: actions/upload-pages-artifact@v3

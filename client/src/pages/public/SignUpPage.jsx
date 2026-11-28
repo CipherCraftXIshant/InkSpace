@@ -5,14 +5,15 @@ import FormInput from '../../components/common/FormInput.jsx';
 import Button from '../../components/common/Button.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
-import { registerAccount } from '../../services/api.js'; // lakshay
+import { authenticateWithGoogle, registerAccount } from '../../services/api.js';
+import GoogleSignInButton from '../../components/common/GoogleSignInButton.jsx';
 
 export default function SignUpPage() {
   useDocumentTitle('Create Account');
   const [searchParams] = useSearchParams();
   const redirectPath = searchParams.get('redirect') || '/dashboard/editor';
   const notice = searchParams.get('notice');
-  const { register } = useAuth();
+  const { login } = useAuth();
 
   // Form Fields
   const [fullName, setFullName] = useState('');
@@ -174,20 +175,28 @@ export default function SignUpPage() {
         password,
       });
 
-      // Update the existing frontend authentication state.
-      register({
-        fullName: result.user.name,
-        email: result.user.email,
-        avatar: result.user.avatar,
-      });
-
+      login(result.user);
       setIsSuccess(true);
     } catch (error) {
       setGeneralError(error.message || 'Registration failed.');
     } finally {
       setIsLoading(false);
     }
+  };
 
+  const handleGoogleCredential = async (credential) => {
+    setGeneralError('');
+    setIsLoading(true);
+    try {
+      const result = await authenticateWithGoogle(credential);
+      login(result.user);
+      setFullName(result.user.name);
+      setIsSuccess(true);
+    } catch (error) {
+      setGeneralError(error.message || 'Google sign-in failed.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -240,7 +249,7 @@ export default function SignUpPage() {
             <div className="p-3 bg-[#FAF9F5] dark:bg-[#121214] border border-[#ECECE8] dark:border-[#27272A] rounded-xl text-left text-xs text-[#737373] dark:text-[#A1A1AA] space-y-1">
               <div className="flex items-center gap-1.5 font-semibold text-[#121212] dark:text-[#F4F4F6]">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Account Verified</span>
+                <span>Account Created</span>
               </div>
               <p>
                 Your profile has been saved. You have full author access to create, edit, and publish stories.
@@ -404,6 +413,26 @@ export default function SignUpPage() {
                 {isLoading ? 'Creating Account...' : 'Complete Registration'}
               </Button>
             </form>
+
+            <div className="mt-7">
+              <div className="relative">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-[#ECECE8] dark:border-[#27272A]" />
+                </div>
+                <div className="relative flex justify-center text-xs">
+                  <span className="bg-white dark:bg-[#18181B] px-3 text-[#8A8A8A] dark:text-[#71717A]">
+                    or create an account with
+                  </span>
+                </div>
+              </div>
+              <div className="mt-5 flex items-center justify-center">
+                <GoogleSignInButton
+                  onCredential={handleGoogleCredential}
+                  onError={setGeneralError}
+                  disabled={isLoading}
+                />
+              </div>
+            </div>
 
             {/* Footer Links */}
             <div className="mt-8 pt-5 border-t border-[#ECECE8] dark:border-[#27272A] text-center space-y-2">

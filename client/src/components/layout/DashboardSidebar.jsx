@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -15,6 +15,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 export default function DashboardSidebar({ onClose }) {
   const navigate = useNavigate();
   const { currentUser, logout } = useAuth();
+  const [logoutError, setLogoutError] = useState('');
 
   const user = currentUser || {
     name: 'Alex Morgan',
@@ -23,10 +24,14 @@ export default function DashboardSidebar({ onClose }) {
       'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80',
   };
 
-  const handleSignOut = () => {
-    logout();
-    if (onClose) onClose();
-    navigate('/');
+  const handleSignOut = async () => {
+    try {
+      await logout();
+      if (onClose) onClose();
+      navigate('/');
+    } catch (error) {
+      setLogoutError(error.message || 'Unable to sign out. Please try again.');
+    }
   };
 
   const navItems = [
@@ -40,6 +45,11 @@ export default function DashboardSidebar({ onClose }) {
   return (
     <aside className="w-64 h-full bg-[#FFFFFF] dark:bg-[#18181B] border-r border-[#ECECE8] dark:border-[#27272A] flex flex-col justify-between select-none transition-colors">
       <div>
+        {logoutError && (
+          <p role="alert" className="px-4 pt-3 text-xs text-red-700 dark:text-red-300">
+            {logoutError}
+          </p>
+        )}
         {/* Header */}
         <div className="h-16 px-6 border-b border-[#ECECE8] dark:border-[#27272A] flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">

@@ -34,14 +34,16 @@ export default function SettingsPage() {
     name: 'Alex Morgan',
     email: 'alex@inkspace.dev',
     role: 'author',
+    headline: '',
+    bio: '',
     avatar: AVATAR_PRESETS[0].url,
   };
 
   const [name, setName] = useState(current.name || 'Alex Morgan');
-  const [email, setEmail] = useState(current.email || 'alex@inkspace.dev');
-  const [role, setRole] = useState(current.role || 'author');
+  const [headline, setHeadline] = useState(current.headline || '');
   const [bio, setBio] = useState(
-    'Writing at the intersection of modern edge runtimes, compiler design, and software craftsmanship. Passionate about calm, minimal software design.'
+    current.bio ||
+      'Writing at the intersection of modern edge runtimes, compiler design, and software craftsmanship. Passionate about calm, minimal software design.'
   );
   const [avatar, setAvatar] = useState(current.avatar || AVATAR_PRESETS[0].url);
 
@@ -49,7 +51,7 @@ export default function SettingsPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
     if (!name.trim()) {
       setError('Display name is required.');
@@ -57,20 +59,23 @@ export default function SettingsPage() {
     }
 
     setError('');
+    setIsSaved(false);
     setIsSaving(true);
 
-    setTimeout(() => {
-      updateProfile({
+    try {
+      await updateProfile({
         name: name.trim(),
-        email: email.trim(),
-        role: role.trim() || 'author',
         avatar: avatar.trim() || AVATAR_PRESETS[0].url,
+        headline: headline.trim(),
+        bio: bio.trim(),
       });
-
-      setIsSaving(false);
       setIsSaved(true);
       setTimeout(() => setIsSaved(false), 3500);
-    }, 400);
+    } catch (saveError) {
+      setError(saveError.message || 'Unable to save profile settings.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -220,10 +225,10 @@ export default function SettingsPage() {
             id="author-email"
             name="email"
             type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            value={current.email}
+            readOnly
             required
-            placeholder="e.g. alex@inkspace.dev"
+            helperText="Email is managed by your sign-in provider."
           />
         </div>
 
@@ -232,9 +237,9 @@ export default function SettingsPage() {
           <FormInput
             label="Editorial Role / Columnist Headline"
             id="author-role"
-            name="role"
-            value={role}
-            onChange={(e) => setRole(e.target.value)}
+            name="headline"
+            value={headline}
+            onChange={(e) => setHeadline(e.target.value)}
             placeholder="e.g. Principal Systems Architect & Columnist"
           />
         </div>
@@ -260,11 +265,11 @@ export default function SettingsPage() {
           </p>
         </div>
 
-        {/* Client Demo Notice */}
+        {/* Account Storage Notice */}
         <div className="p-3 bg-[#FAF9F5] dark:bg-[#121214] rounded-xl border border-[#ECECE8] dark:border-[#27272A] text-xs text-[#737373] dark:text-[#A1A1AA] flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>
-            Non-sensitive profile customizations are preserved locally in browser storage for demonstration convenience.
+            Profile changes are saved to your InkSpace account. Email and access role are managed securely by the server.
           </span>
         </div>
 

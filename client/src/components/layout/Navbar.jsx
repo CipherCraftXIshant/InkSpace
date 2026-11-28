@@ -35,6 +35,7 @@ export default function Navbar() {
   const [pagesOpen, setPagesOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [logoutError, setLogoutError] = useState('');
 
   const location = useLocation();
   const categoriesRef = useRef(null);
@@ -46,9 +47,14 @@ export default function Navbar() {
 
   const { currentUser, isAuthenticated, logout } = useAuth();
 
-  const handleSignOut = () => {
-    logout();
-    navigate('/');
+  const handleSignOut = async () => {
+    try {
+      await logout();
+      setLogoutError('');
+      navigate('/');
+    } catch (error) {
+      setLogoutError(error.message || 'Unable to sign out. Please try again.');
+    }
   };
 
   const [prevPath, setPrevPath] = useState(location.pathname);
@@ -162,6 +168,14 @@ export default function Navbar() {
 
   return (
     <>
+      {logoutError && (
+        <div
+          role="alert"
+          className="fixed right-4 top-20 z-50 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 shadow-sm dark:border-red-800 dark:bg-red-950 dark:text-red-200"
+        >
+          {logoutError}
+        </div>
+      )}
       <header className="sticky top-0 z-40 bg-[#FAFAF8]/95 dark:bg-[#0C0C0E]/95 backdrop-blur-md border-b border-[#ECECE8] dark:border-[#27272A] transition-colors">
         <Container>
           <div className="flex items-center justify-between h-16 sm:h-20">

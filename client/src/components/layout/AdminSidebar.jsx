@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import {
   ShieldAlert,
@@ -15,6 +15,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 export default function AdminSidebar({ onClose }) {
   const navigate = useNavigate();
   const { logout } = useAuth();
+  const [logoutError, setLogoutError] = useState('');
 
   const navItems = [
     { name: 'Overview', path: '/admin', icon: LayoutDashboard, end: true },
@@ -23,14 +24,23 @@ export default function AdminSidebar({ onClose }) {
     { name: 'Comments Moderation', path: '/admin/comments', icon: MessageSquare },
   ];
 
-  const handleSignOut = () => {
-    logout();
-    navigate('/login');
+  const handleSignOut = async () => {
+    try {
+      await logout();
+      navigate('/login');
+    } catch (error) {
+      setLogoutError(error.message || 'Unable to sign out. Please try again.');
+    }
   };
 
   return (
     <aside className="w-64 h-full bg-[#FFFFFF] dark:bg-[#18181B] border-r border-[#ECECE8] dark:border-[#27272A] flex flex-col justify-between select-none transition-colors">
       <div>
+        {logoutError && (
+          <p role="alert" className="px-4 pt-3 text-xs text-red-700 dark:text-red-300">
+            {logoutError}
+          </p>
+        )}
         {/* Header */}
         <div className="h-16 px-6 border-b border-[#ECECE8] dark:border-[#27272A] flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
