@@ -4,8 +4,9 @@ import { Sparkles, AlertCircle, ArrowLeft, PenLine } from 'lucide-react';
 import FormInput from '../../components/common/FormInput.jsx';
 import Button from '../../components/common/Button.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { loginAccount } from '../../services/api.js';
+import { authenticateWithGoogle, loginAccount } from '../../services/api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+import GoogleSignInButton from '../../components/common/GoogleSignInButton.jsx';
 
 export default function SignInPage() {
   useDocumentTitle('Sign In');
@@ -25,7 +26,6 @@ export default function SignInPage() {
   const [touched, setTouched] = useState({});
   const [generalError, setGeneralError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [demoSelected, setDemoSelected] = useState('');
 
   // Validate fields
   const validate = (fieldValues = { email, password }) => {
@@ -77,24 +77,6 @@ export default function SignInPage() {
     }
   };
 
-  // Quick fill demo credentials
-  const handleQuickFill = (role) => {
-    setDemoSelected(role);
-    setGeneralError('');
-    if (role === 'author') {
-      setEmail('alex.morgan@inkspace.dev');
-      setPassword('Editorial2026!');
-    } else if (role === 'admin') {
-      setEmail('elena@inkspace.dev');
-      setPassword('AdminPass2026!');
-    } else {
-      setEmail('clara.reader@inkspace.dev');
-      setPassword('ReadingPass2026!');
-    }
-    setErrors({});
-    setTouched({ email: true, password: true });
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setGeneralError('');
@@ -107,8 +89,6 @@ export default function SignInPage() {
       setGeneralError('Please resolve the errors highlighted below.');
       return;
     }
-
-
     setIsLoading(true);
 
     try {
@@ -126,44 +106,21 @@ export default function SignInPage() {
     } finally {
       setIsLoading(false);
     }
+  };
 
+  const handleGoogleCredential = async (credential) => {
+    setGeneralError('');
+    setIsLoading(true);
 
-    // Simulate safe authentication delay
-    setTimeout(() => {
-      setIsLoading(false);
-      const cleanEmail = email.trim();
-      const existingUser = findRegisteredUser(cleanEmail);
-
-      let targetUser;
-      if (existingUser) {
-        targetUser = existingUser;
-      } else if (cleanEmail.includes('admin') || cleanEmail.includes('elena')) {
-        targetUser = {
-          name: 'Elena Rostova',
-          email: cleanEmail,
-          role: 'admin',
-          avatar:
-            'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80',
-        };
-      } else if (cleanEmail.includes('alex')) {
-        targetUser = {
-          name: 'Alex Morgan',
-          email: cleanEmail,
-          role: 'author',
-          avatar:
-            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80',
-        };
-      } else {
-        targetUser = {
-          name: cleanEmail.split('@')[0],
-          email: cleanEmail,
-          role: 'author',
-        };
-      }
-
-      login(targetUser);
+    try {
+      const result = await authenticateWithGoogle(credential);
+      login(result.user);
       navigate(redirectPath);
-    }, 500);
+    } catch (error) {
+      setGeneralError(error.message || 'Google sign-in failed.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -201,7 +158,7 @@ export default function SignInPage() {
             <div className="space-y-1">
               <p className="font-semibold">Administrator access required</p>
               <p className="text-[11px] leading-relaxed opacity-90">
-                Please sign in with administrator credentials (or click "Admin" below) to access the moderation console.
+                Sign in with an account that has administrator access to open the moderation console.
               </p>
             </div>
           </div>
@@ -223,47 +180,15 @@ export default function SignInPage() {
           </p>
         </div>
 
-        {/* Demo Mode Banner & Fast-Fill */}
+        {/* Sign-in information */}
         <div className="mb-6 p-3.5 rounded-xl bg-[#FAF9F5] dark:bg-[#121214] border border-[#ECECE8] dark:border-[#27272A] text-xs">
           <div className="flex items-center gap-1.5 text-[#121212] dark:text-[#F4F4F6] font-semibold mb-1">
             <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            <span>Fast Sign-in Options</span>
+            <span>Secure Sign-In</span>
           </div>
-          <p className="text-[#666666] dark:text-[#A1A1AA] leading-relaxed mb-3">
-            Choose a demo account or sign in with any registered author email:
+          <p className="text-[#666666] dark:text-[#A1A1AA] leading-relaxed">
+            Sign in with your registered email and password, or continue with Google.
           </p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleQuickFill('author')}
-              className={`flex-1 py-1.5 px-2.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${demoSelected === 'author'
-                  ? 'border-[#121212] bg-[#121212] text-white dark:border-white dark:bg-white dark:text-[#121212]'
-                  : 'border-[#ECECE8] dark:border-[#27272A] bg-white dark:bg-[#18181B] text-[#4A4A4A] dark:text-[#D4D4D8] hover:border-[#121212] dark:hover:border-zinc-400'
-                }`}
-            >
-              Author
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickFill('admin')}
-              className={`flex-1 py-1.5 px-2.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${demoSelected === 'admin'
-                  ? 'border-[#121212] bg-[#121212] text-white dark:border-white dark:bg-white dark:text-[#121212]'
-                  : 'border-[#ECECE8] dark:border-[#27272A] bg-white dark:bg-[#18181B] text-[#4A4A4A] dark:text-[#D4D4D8] hover:border-[#121212] dark:hover:border-zinc-400'
-                }`}
-            >
-              Admin
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickFill('reader')}
-              className={`flex-1 py-1.5 px-2.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${demoSelected === 'reader'
-                  ? 'border-[#121212] bg-[#121212] text-white dark:border-white dark:bg-white dark:text-[#121212]'
-                  : 'border-[#ECECE8] dark:border-[#27272A] bg-white dark:bg-[#18181B] text-[#4A4A4A] dark:text-[#D4D4D8] hover:border-[#121212] dark:hover:border-zinc-400'
-                }`}
-            >
-              Reader
-            </button>
-          </div>
         </div>
 
         {/* General Error Alert */}
@@ -353,24 +278,18 @@ export default function SignInPage() {
           </div>
 
           <div className="mt-5 flex items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => handleQuickFill('author')}
-              className="p-2.5 rounded-full border border-[#ECECE8] dark:border-[#27272A] hover:border-[#121212] dark:hover:border-white hover:bg-[#F9FAFB] dark:hover:bg-[#27272A] transition-colors cursor-pointer text-[#4A4A4A] dark:text-[#D4D4D8] hover:text-[#121212] dark:hover:text-white"
-              aria-label="Demo login with Google"
-              title="Demo Google Sign In"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z" />
-              </svg>
-            </button>
+            <GoogleSignInButton
+              onCredential={handleGoogleCredential}
+              onError={setGeneralError}
+              disabled={isLoading}
+            />
 
             <button
               type="button"
-              onClick={() => handleQuickFill('author')}
-              className="p-2.5 rounded-full border border-[#ECECE8] dark:border-[#27272A] hover:border-[#121212] dark:hover:border-white hover:bg-[#F9FAFB] dark:hover:bg-[#27272A] transition-colors cursor-pointer text-[#4A4A4A] dark:text-[#D4D4D8] hover:text-[#121212] dark:hover:text-white"
-              aria-label="Demo login with GitHub"
-              title="Demo GitHub Sign In"
+              disabled
+              className="p-2.5 rounded-full border border-[#ECECE8] dark:border-[#27272A] text-[#A1A1AA] cursor-not-allowed"
+              aria-label="GitHub sign-in is not available"
+              title="GitHub sign-in is not available"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
                 <path

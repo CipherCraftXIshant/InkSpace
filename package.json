@@ -2,7 +2,7 @@
   "name": "inkspace-project",
   "private": true,
   "version": "1.0.0",
-  "description": "InkSpace Editorial Publication Platform & Native Node.js Backend",
+  "description": "InkSpace editorial publishing platform with an Express and MongoDB backend",
   "type": "module",
   "scripts": {
     "dev": "npm --prefix client run dev",
@@ -17,6 +17,8 @@
     "inkspace",
     "react",
     "nodejs",
+    "express",
+    "mongodb",
     "blog"
   ],
   "license": "MIT"

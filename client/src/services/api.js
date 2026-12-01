@@ -1,10 +1,18 @@
 /**
  * InkSpace API Client
- * Facilitates communication between the React frontend and the native Node.js backend.
+ * Facilitates communication between the React frontend and the Express backend.
  * Falls back gracefully if the backend is unreachable.
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+const API_BASE_URL = import.meta.env.VITE_API_URL?.replace(/\/+$/, '') ||
+  (import.meta.env.DEV ? 'http://localhost:4000' : '');
+
+function apiUrl(path) {
+  if (!API_BASE_URL) {
+    throw new Error('VITE_API_URL is not configured for this deployment.');
+  }
+  return `${API_BASE_URL}${path}`;
+}
 
 /**
  * Checks backend server connectivity.
@@ -12,7 +20,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
  */
 export async function checkBackendHealth() {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/health`, {
+    const res = await fetch(apiUrl('/api/health'), {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(3000), // 3-second timeout
     });
@@ -41,7 +49,7 @@ export async function fetchPublishedPosts({ search = '', category = 'all', page 
   if (page) query.set('page', String(page));
   if (limit) query.set('limit', String(limit));
 
-  const res = await fetch(`${API_BASE_URL}/api/posts?${query.toString()}`, {
+  const res = await fetch(apiUrl(`/api/posts?${query.toString()}`), {
     headers: { Accept: 'application/json' },
   });
 
@@ -59,7 +67,7 @@ export async function fetchPublishedPosts({ search = '', category = 'all', page 
  * @returns {Promise<{ success: boolean, data: any }>}
  */
 export async function fetchPostBySlug(slug) {
-  const res = await fetch(`${API_BASE_URL}/api/posts/${encodeURIComponent(slug)}`, {
+  const res = await fetch(apiUrl(`/api/posts/${encodeURIComponent(slug)}`), {
     headers: { Accept: 'application/json' },
   });
 
@@ -70,36 +78,77 @@ export async function fetchPostBySlug(slug) {
   return await res.json();
 }
 
-async function postAuthRequest(endpoint, payload) {
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
+async function authRequest(endpoint, { method = 'POST', payload } = {}) {
+  const url = apiUrl(endpoint);
+  let response;
+  try {
+    response = await fetch(url, {
+      method,
+      credentials: 'include',
+      headers: {
+        ...(payload ? { 'Content-Type': 'application/json' } : {}),
+        Accept: 'application/json',
+      },
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
+    });
+  } catch {
+    throw new Error('Unable to reach the InkSpace API. Check the server and VITE_API_URL.');
+  }
 
-  const result = await response.json();
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error('The InkSpace API returned an invalid response.');
+  }
 
   if (!response.ok) {
-    throw new Error(result.error || 'Authentication request failed.');
+    const error = new Error(result.error || 'Authentication request failed.');
+    error.status = response.status;
+    throw error;
   }
 
   return result;
 }
 
 export function registerAccount({ fullName, email, password }) {
-  return postAuthRequest('/api/auth/register', {
-    fullName,
-    email,
-    password,
+  return authRequest('/api/auth/register', {
+    payload: {
+      fullName,
+      email,
+      password,
+    },
   });
 }
 
 export function loginAccount({ email, password }) {
-  return postAuthRequest('/api/auth/login', {
-    email,
-    password,
+  return authRequest('/api/auth/login', {
+    payload: { email, password },
+  });
+}
+
+export function authenticateWithGoogle(credential) {
+  return authRequest('/api/auth/google', {
+    payload: { credential },
+  });
+}
+
+export function getCurrentSession() {
+  return authRequest('/api/auth/me', { method: 'GET' });
+}
+
+export function logoutAccount() {
+  return authRequest('/api/auth/logout', { payload: {} });
+}
+
+export function updateAccountProfile({ name, avatar, headline, bio }) {
+  return authRequest('/api/auth/profile', {
+    method: 'PATCH',
+    payload: {
+      ...(name !== undefined ? { fullName: name } : {}),
+      ...(avatar !== undefined ? { profilePicture: avatar } : {}),
+      ...(headline !== undefined ? { headline } : {}),
+      ...(bio !== undefined ? { bio } : {}),
+    },
   });
 }

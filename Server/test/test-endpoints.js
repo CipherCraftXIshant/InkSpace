@@ -1,213 +1,265 @@
-import { Readable } from 'node:stream';
-import { router } from '../routes/routes.js';
-import { getPosts, savePosts } from '../utils/fileHandler.js';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 
-/**
- * Creates a mock HTTP response object to capture status, headers, and body.
- */
-function createMockResponse() {
-  return {
-    statusCode: 200,
-    headers: {},
-    body: '',
-    setHeader(key, val) {
-      this.headers[key.toLowerCase()] = val;
-    },
-    end(chunk) {
-      if (chunk) this.body += chunk;
-      if (this._onEnd) this._onEnd();
-    },
-  };
-}
+process.env.MONGODB_URI ||= 'mongodb://127.0.0.1:27017/inkspace';
+process.env.JWT_SECRET ||= randomBytes(32).toString('hex');
+process.env.FRONTEND_URL ||= 'http://localhost:5173';
 
-/**
- * Dispatches a simulated HTTP request through the router.
- */
-async function dispatch(method, url, body = null, headers = {}) {
-  const req = new Readable({
-    read() {
-      if (body) {
-        this.push(typeof body === 'string' ? body : JSON.stringify(body));
-      }
-      this.push(null);
-    },
-  });
+const [
+  { default: request },
+  mongooseModule,
+  appModule,
+  databaseModule,
+  migrationModule,
+  userModule,
+  postModule,
+  errorsModule,
+  jwtModule,
+] =
+  await Promise.all([
+    import('supertest'),
+    import('mongoose'),
+    import('../src/app.js'),
+    import('../src/config/database.js'),
+    import('../src/services/legacyDataMigration.js'),
+    import('../src/models/User.js'),
+    import('../src/models/Post.js'),
+    import('../src/utils/errors.js'),
+    import('jsonwebtoken'),
+  ]);
 
-  req.method = method;
-  req.url = url;
-  req.headers = {
-    host: 'localhost:4000',
-    'content-type': 'application/json',
-    ...headers,
-  };
+const mongoose = mongooseModule.default;
+const { createApp } = appModule;
+const { connectDatabase, disconnectDatabase } = databaseModule;
+const { migrateLegacyJsonData } = migrationModule;
+const { User } = userModule;
+const { Post } = postModule;
+const { AppError } = errorsModule;
+const jwt = jwtModule.default;
+const databaseName = `inkspace_test_${process.pid}`;
 
-  const res = createMockResponse();
-
-  await new Promise((resolve, reject) => {
-    res._onEnd = resolve;
-    router(req, res).catch((err) => {
-      res.statusCode = err.statusCode || 500;
-      res.body = JSON.stringify({ success: false, error: err.message });
-      resolve();
-    });
-  });
-
-  let parsedBody = null;
-  try {
-    parsedBody = JSON.parse(res.body);
-  } catch {
-    parsedBody = res.body;
-  }
-
-  return {
-    status: res.statusCode,
-    headers: res.headers,
-    data: parsedBody,
-  };
+function assertTest(condition, message) {
+  assert.ok(condition, message);
+  console.log(`  ✓ ${message}`);
 }
 
 async function runTests() {
-  console.log('🧪 Starting InkSpace Backend Verification Tests...\n');
-  let passed = 0;
-  let total = 0;
+  await connectDatabase(process.env.MONGODB_URI, { dbName: databaseName });
+  await mongoose.connection.dropDatabase();
+  await Promise.all([User.init(), Post.init()]);
+  await migrateLegacyJsonData();
 
-  function assert(condition, message) {
-    total++;
-    if (condition) {
-      console.log(`  ✓ ${message}`);
-      passed++;
-    } else {
-      console.error(`  ✗ FAIL: ${message}`);
-      throw new Error(`Assertion failed: ${message}`);
-    }
-  }
-
-  // Backup original posts to restore after testing
-  const originalPosts = await getPosts();
-
+  const app = createApp({
+    verifyGoogleToken: async (credential) => {
+      const identities = {
+        'valid-test-google-id-token': {
+          googleId: 'google-subject-test-1',
+          fullName: 'Google Test User',
+          email: 'google.test@example.com',
+          profilePicture: 'https://example.com/google-test-user.png',
+        },
+        'link-test-google-id-token': {
+          googleId: 'google-subject-test-2',
+          fullName: 'Linked Google User',
+          email: 'linked.test@example.com',
+          profilePicture: 'https://example.com/linked-google-user.png',
+        },
+      };
+      const identity = identities[credential];
+      if (!identity) throw new AppError(401, 'Google ID token is invalid or expired.');
+      return identity;
+    },
+  });
   try {
-    // 1. Health check
-    console.log('--- Test 1: Health Check (GET /api/health) ---');
-  const healthRes = await dispatch('GET', '/api/health');
-  assert(healthRes.status === 200, 'Health check returns status 200');
-  assert(healthRes.data.success === true, 'Health check returns success: true');
-  assert(healthRes.data.status === 'ok', 'Health check returns status: ok');
+    console.log('🧪 Testing InkSpace Express API with an isolated MongoDB database...\n');
 
-  // 2. List published posts
-  console.log('\n--- Test 2: List Published Posts (GET /api/posts) ---');
-  const listRes = await dispatch('GET', '/api/posts');
-  assert(listRes.status === 200, 'GET /api/posts returns status 200');
-  assert(Array.isArray(listRes.data.data), 'GET /api/posts returns array of posts');
-  assert(listRes.data.pagination.total > 0, 'Pagination metadata reports total count');
-  assert(listRes.data.pagination.page === 1, 'Default page is 1');
-  assert(listRes.data.pagination.limit === 6, 'Default limit is 6');
+    const health = await request(app)
+      .get('/api/health')
+      .set('Origin', 'http://localhost:5173');
+    assertTest(health.status === 200 && health.body.status === 'ok', 'Health check reports a connected API');
+    assertTest(
+      health.headers['access-control-allow-origin'] === 'http://localhost:5173',
+      'CORS allows the configured frontend origin'
+    );
+    assertTest(!health.headers['x-powered-by'], 'Express server-identifying header is disabled');
+    assertTest(
+      (await request(app).get('/api/health').set('Origin', 'https://untrusted.example'))
+        .headers['access-control-allow-origin'] === undefined,
+      'CORS does not grant an untrusted origin access'
+    );
+    assertTest(
+      (await request(app)
+        .post('/api/auth/logout')
+        .set('Origin', 'https://untrusted.example')
+        .send({})).status === 403,
+      'State-changing requests reject untrusted browser origins'
+    );
 
-  // 3. Search query filter
-  console.log('\n--- Test 3: Search Posts (GET /api/posts?search=future) ---');
-  const searchRes = await dispatch('GET', '/api/posts?search=future');
-  assert(searchRes.status === 200, 'Search returns status 200');
-  assert(searchRes.data.data.length > 0, 'Found articles matching "future"');
-  assert(
-    searchRes.data.data.every((p) =>
-      p.title.toLowerCase().includes('future') || p.excerpt.toLowerCase().includes('future')
-    ),
-    'All returned articles match the search term in title or excerpt'
-  );
+    const legacyUser = await User.findOne({ email: 'test1@example.com' }).select('+salt +passwordHash');
+    assertTest(Boolean(legacyUser?.salt && legacyUser.passwordHash), 'Legacy user password hashes are imported');
+    assertTest((await Post.countDocuments()) === 12, 'Existing JSON posts are imported into MongoDB');
+    await migrateLegacyJsonData();
+    assertTest((await Post.countDocuments()) === 12, 'Legacy JSON import is idempotent');
 
-  // 4. Category filter
-  console.log('\n--- Test 4: Category Filter (GET /api/posts?category=technology) ---');
-  const catRes = await dispatch('GET', '/api/posts?category=technology');
-  assert(catRes.status === 200, 'Category filter returns status 200');
-  assert(
-    catRes.data.data.every(
-      (p) => p.categorySlug === 'technology' || p.category.toLowerCase() === 'technology'
-    ),
-    'All returned articles belong to category technology'
-  );
+    const list = await request(app).get('/api/posts?search=future');
+    assertTest(list.status === 200 && list.body.data.length > 0, 'Published post search remains available');
+    assertTest(
+      list.body.pagination.limit === 6 && list.body.pagination.page === 1,
+      'Post listing retains its default pagination contract'
+    );
+    const firstPost = list.body.data[0];
+    const post = await request(app).get(`/api/posts/${firstPost.slug}`);
+    assertTest(post.status === 200 && post.body.data.id === firstPost.id, 'Published post detail remains available');
+    const missingPost = await request(app).get('/api/posts/missing-post-for-test');
+    assertTest(missingPost.status === 404 && missingPost.body.slug === 'missing-post-for-test', 'Unknown post returns the existing 404 shape');
 
-  // 5. Pagination limit and page
-  console.log('\n--- Test 5: Pagination (GET /api/posts?page=2&limit=2) ---');
-  const pageRes = await dispatch('GET', '/api/posts?page=2&limit=2');
-  assert(pageRes.status === 200, 'Pagination returns status 200');
-  assert(pageRes.data.data.length <= 2, 'Page size respects limit=2');
-  assert(pageRes.data.pagination.page === 2, 'Current page is 2');
-  assert(pageRes.data.pagination.limit === 2, 'Current limit is 2');
+    const invalidRegistration = await request(app).post('/api/auth/register').send({});
+    assertTest(
+      invalidRegistration.status === 400 && invalidRegistration.body.details.email,
+      'Registration input is validated'
+    );
+    const malformedJson = await request(app)
+      .post('/api/posts')
+      .set('Content-Type', 'application/json')
+      .send('{ invalid json');
+    assertTest(
+      malformedJson.status === 400 && malformedJson.body.error.includes('Malformed JSON'),
+      'Malformed JSON is returned as a client error'
+    );
+    const deniedCreate = await request(app).post('/api/posts').send({
+      title: 'Unauthorized post',
+      content: 'This request must be authenticated.',
+    });
+    assertTest(deniedCreate.status === 401, 'Post creation rejects unauthenticated requests');
+    const invalidSession = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', 'inkspace_session=invalid-token');
+    assertTest(invalidSession.status === 401, 'Invalid session tokens are rejected');
+    const expiredToken = jwt.sign(
+      { sub: 'expired-test-user' },
+      process.env.JWT_SECRET,
+      { issuer: 'inkspace', expiresIn: -1 }
+    );
+    const expiredSession = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', `inkspace_session=${expiredToken}`);
+    assertTest(expiredSession.status === 401, 'Expired session tokens are rejected');
 
-  // 6. Get single post by existing slug
-  console.log('\n--- Test 6: Single Post by Slug (GET /api/posts/:slug) ---');
-  const firstPostSlug = listRes.data.data[0].slug;
-  const singleRes = await dispatch('GET', `/api/posts/${firstPostSlug}`);
-  assert(singleRes.status === 200, `Found existing slug "${firstPostSlug}" with 200`);
-  assert(singleRes.data.data.slug === firstPostSlug, 'Returned post matches requested slug');
+    const registration = await request(app).post('/api/auth/register').send({
+      fullName: 'InkSpace Test Author',
+      email: 'author.test@example.com',
+      password: 'TestPassword2026!',
+    });
+    assertTest(registration.status === 201, 'New password account is created in MongoDB');
+    assertTest(!registration.body.user.passwordHash && !registration.body.user.salt, 'Password material is never returned');
+    assertTest(
+      registration.headers['set-cookie']?.some((cookie) => /HttpOnly/i.test(cookie)),
+      'Authentication is issued in an HttpOnly cookie'
+    );
+    const duplicateRegistration = await request(app).post('/api/auth/register').send({
+      fullName: 'Duplicate User',
+      email: 'AUTHOR.TEST@example.com',
+      password: 'AnotherPassword2026!',
+    });
+    assertTest(duplicateRegistration.status === 409, 'Duplicate email registration is rejected');
 
-  // 7. Get nonexistent post by slug
-  console.log('\n--- Test 7: Nonexistent Slug (GET /api/posts/this-does-not-exist) ---');
-  const notFoundPostRes = await dispatch('GET', '/api/posts/this-does-not-exist-xyz');
-  assert(notFoundPostRes.status === 404, 'Nonexistent slug returns 404');
-  assert(notFoundPostRes.data.success === false, 'Error response reports success: false');
+    const loginAgent = request.agent(app);
+    const invalidPassword = await request(app).post('/api/auth/login').send({
+      email: 'author.test@example.com',
+      password: 'IncorrectPassword2026!',
+    });
+    assertTest(invalidPassword.status === 401, 'Invalid password login is rejected');
+    const login = await loginAgent.post('/api/auth/login').send({
+      email: 'AUTHOR.TEST@example.com',
+      password: 'TestPassword2026!',
+    });
+    assertTest(login.status === 200 && login.body.user.id === registration.body.user.id, 'Existing password account can log in');
+    const session = await loginAgent.get('/api/auth/me');
+    assertTest(session.status === 200 && session.body.user.email === 'author.test@example.com', 'Authenticated session lookup returns the current user');
+    const profileUpdate = await loginAgent.patch('/api/auth/profile').send({
+      fullName: 'Updated Test Author',
+      profilePicture: 'https://example.com/updated-author.png',
+      headline: 'Essayist',
+      bio: 'A short author biography.',
+      email: 'unverified@example.com',
+      role: 'admin',
+    });
+    assertTest(
+      profileUpdate.status === 200 && profileUpdate.body.user.name === 'Updated Test Author',
+      'Authenticated profile fields can be updated'
+    );
+    assertTest(
+      profileUpdate.body.user.role === 'author' &&
+        profileUpdate.body.user.email === 'author.test@example.com',
+      'Profile updates cannot change account email or access role'
+    );
+    const emptyProfileUpdate = await loginAgent.patch('/api/auth/profile').send({});
+    assertTest(emptyProfileUpdate.status === 400, 'Empty profile updates are rejected');
 
-  // 8. Create post with missing required fields (Validation Error 400)
-  console.log('\n--- Test 8: Create Post Validation Error (POST /api/posts with empty body) ---');
-  const invalidCreateRes = await dispatch('POST', '/api/posts', {});
-  assert(invalidCreateRes.status === 400, 'Empty post payload returns 400 Bad Request');
-  assert(invalidCreateRes.data.details.title, 'Validation error flags missing title');
-  assert(invalidCreateRes.data.details.content, 'Validation error flags missing content');
+    const createdPost = await loginAgent.post('/api/posts').send({
+      title: 'Authenticated API article',
+      content: 'This article is persisted to MongoDB.',
+      status: 'Published',
+      author: { name: 'Untrusted Client', role: 'admin' },
+    });
+    assertTest(createdPost.status === 201, 'Authenticated author can create a MongoDB post');
+    assertTest(createdPost.body.data.author.name === 'Updated Test Author', 'Post author is taken from the verified session');
 
-  // 9. Create post with valid data
-  console.log('\n--- Test 9: Create Post Successfully (POST /api/posts) ---');
-  const testTitle = `Test Article from Student ${Date.now()}`;
-  const validPostPayload = {
-    title: testTitle,
-    content: 'This is an article written to test the native Node.js HTTP backend foundation.',
-    category: 'Technology',
-    tags: ['NodeJS', 'HTTP', 'Backend'],
-    status: 'Published',
-  };
-  const createRes = await dispatch('POST', '/api/posts', validPostPayload);
-  assert(createRes.status === 201, 'Valid post creation returns 201 Created');
-  assert(createRes.data.data.id, 'New post has generated id');
-  assert(createRes.data.data.slug, 'New post has generated slug');
-  assert(createRes.data.data.status === 'Published', 'New post has status Published');
+    const googleAgent = request.agent(app);
+    const googleLogin = await googleAgent.post('/api/auth/google').send({
+      credential: 'valid-test-google-id-token',
+    });
+    assertTest(googleLogin.status === 200 && googleLogin.body.user.name === 'Google Test User', 'Verified Google identity creates a user');
+    const googleLoginAgain = await googleAgent.post('/api/auth/google').send({
+      credential: 'valid-test-google-id-token',
+    });
+    assertTest(googleLoginAgain.body.user.id === googleLogin.body.user.id, 'Repeat Google sign-in reuses the same user');
+    assertTest(
+      await User.countDocuments({ email: 'google.test@example.com' }) === 1,
+      'Repeated Google sign-in does not create duplicates'
+    );
+    const invalidGoogle = await request(app).post('/api/auth/google').send({ credential: 'bad-token' });
+    assertTest(invalidGoogle.status === 401, 'Invalid Google ID tokens are rejected');
 
-  // 10. Verify slug uniqueness handling with duplicate title
-  console.log('\n--- Test 10: Slug Uniqueness Handling (Duplicate Title) ---');
-  const dupCreateRes = await dispatch('POST', '/api/posts', validPostPayload);
-  assert(dupCreateRes.status === 201, 'Duplicate title post created with 201');
-  assert(
-    dupCreateRes.data.data.slug !== createRes.data.data.slug,
-    `Slugs are unique! (${createRes.data.data.slug} vs ${dupCreateRes.data.data.slug})`
-  );
+    const linkedRegistration = await request(app).post('/api/auth/register').send({
+      fullName: 'Linked Account',
+      email: 'linked.test@example.com',
+      password: 'LinkedPassword2026!',
+    });
+    const linkedGoogle = await request(app).post('/api/auth/google').send({
+      credential: 'link-test-google-id-token',
+    });
+    assertTest(
+      linkedGoogle.status === 200 && linkedGoogle.body.user.id === linkedRegistration.body.user.id,
+      'Google sign-in links to an existing account with the same verified email'
+    );
+    const linkedUser = await User.findOne({ email: 'linked.test@example.com' }).select('+salt +passwordHash');
+    assertTest(
+      linkedUser.authProvider === 'password+google' &&
+        Boolean(linkedUser.salt && linkedUser.passwordHash),
+      'Linked account retains password authentication and records both providers'
+    );
 
-  // 11. Malformed JSON handling
-  console.log('\n--- Test 11: Malformed JSON Request Body ---');
-  const malformedRes = await dispatch('POST', '/api/posts', '{ title: invalid json, oops ');
-  assert(malformedRes.status === 400, 'Malformed JSON body returns 400 Bad Request');
-  assert(
-    malformedRes.data.error.includes('Malformed JSON'),
-    'Error message describes malformed JSON'
-  );
+    const logout = await loginAgent.post('/api/auth/logout').send({});
+    assertTest(logout.status === 200, 'Logout clears the session cookie');
+    assertTest((await loginAgent.get('/api/auth/me')).status === 401, 'Logged-out session cannot access protected routes');
 
-  // 12. Unknown route handling
-  console.log('\n--- Test 12: Unknown Route (GET /api/nonexistent-route) ---');
-  const unknownRouteRes = await dispatch('GET', '/api/nonexistent-route');
-  assert(unknownRouteRes.status === 404, 'Unknown route returns 404 Not Found');
-
-  // 13. Verify file persistence
-  console.log('\n--- Test 13: File Persistence Check ---');
-  const postsFromFile = await getPosts();
-  const persistedPost = postsFromFile.find((p) => p.title === testTitle);
-  assert(persistedPost !== undefined, 'Created post was successfully persisted to data/posts.json');
-
-  console.log(`\n=================================================`);
-  console.log(`🎉 ALL ${passed}/${total} BACKEND TESTS PASSED SUCCESSFULLY!`);
-  console.log(`=================================================\n`);
+    const unknownRoute = await request(app).get('/api/unknown-route');
+    assertTest(
+      unknownRoute.status === 404 &&
+        unknownRoute.body.method === 'GET' &&
+        unknownRoute.body.path === '/api/unknown-route',
+      'Unknown API route retains its 404 response shape'
+    );
+    console.log('\n✅ Express API and MongoDB integration checks passed.');
   } finally {
-    // Restore clean data state after tests
-    await savePosts(originalPosts);
+    await mongoose.connection.dropDatabase();
+    await disconnectDatabase();
   }
 }
 
-runTests().catch((err) => {
-  console.error('\n❌ Test suite failed:', err);
-  process.exit(1);
+runTests().catch(async (error) => {
+  console.error('\n❌ Backend integration tests failed:', error);
+  await disconnectDatabase();
+  process.exitCode = 1;
 });

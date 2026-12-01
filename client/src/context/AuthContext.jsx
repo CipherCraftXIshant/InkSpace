@@ -1,53 +1,79 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import {
-  getMockAuthUser,
-  setMockAuthUser,
-  clearMockAuthUser,
-  registerUser,
-} from '../utils/storage.js';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { getCurrentSession, logoutAccount, updateAccountProfile } from '../services/api.js';
 
 const AuthContext = createContext();
 
 export function AuthProvider({ children }) {
-  const [currentUser, setCurrentUser] = useState(() => getMockAuthUser());
-
-  const refreshUser = useCallback(() => {
-    setCurrentUser(getMockAuthUser());
-  }, []);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [authError, setAuthError] = useState('');
+  const sessionRequestId = useRef(0);
 
   useEffect(() => {
-    const handleStorageChange = () => {
-      refreshUser();
-    };
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, [refreshUser]);
+    const requestId = ++sessionRequestId.current;
+    getCurrentSession()
+      .then((result) => {
+        if (requestId === sessionRequestId.current) setCurrentUser(result.user);
+      })
+      .catch((error) => {
+        if (requestId !== sessionRequestId.current) return;
+        setCurrentUser(null);
+        if (error.status !== 401) setAuthError(error.message);
+      })
+      .finally(() => {
+        if (requestId === sessionRequestId.current) setIsLoading(false);
+      });
 
-  const login = (userData) => {
-    const user = setMockAuthUser(userData);
+    return () => {
+      if (requestId === sessionRequestId.current) sessionRequestId.current += 1;
+    };
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    const requestId = ++sessionRequestId.current;
+    setIsLoading(true);
+    setAuthError('');
+    try {
+      const result = await getCurrentSession();
+      if (requestId !== sessionRequestId.current) return null;
+      setCurrentUser(result.user);
+      return result.user;
+    } catch (error) {
+      if (requestId !== sessionRequestId.current) return null;
+      setCurrentUser(null);
+      if (error.status !== 401) setAuthError(error.message);
+      return null;
+    } finally {
+      if (requestId === sessionRequestId.current) setIsLoading(false);
+    }
+  }, []);
+
+  const login = (user) => {
+    sessionRequestId.current += 1;
+    setAuthError('');
+    setIsLoading(false);
     setCurrentUser(user);
     return user;
   };
 
-  const register = ({ fullName, email, avatar }) => {
-    const newUser = registerUser({ name: fullName, email, avatar });
-    setCurrentUser(newUser);
-    return newUser;
-  };
-
-  const logout = () => {
-    clearMockAuthUser();
+  const logout = async () => {
+    await logoutAccount();
+    sessionRequestId.current += 1;
     setCurrentUser(null);
+    setIsLoading(false);
+    setAuthError('');
   };
 
-  const updateProfile = (updates) => {
+  const updateProfile = async (updates) => {
     if (!currentUser) return null;
-    const updated = setMockAuthUser({
-      ...currentUser,
-      ...updates,
+    const result = await updateAccountProfile({
+      name: updates.name,
+      avatar: updates.avatar,
+      headline: updates.headline,
+      bio: updates.bio,
     });
-    setCurrentUser(updated);
-    return updated;
+    setCurrentUser(result.user);
+    return result.user;
   };
 
   return (
@@ -55,9 +81,10 @@ export function AuthProvider({ children }) {
       value={{
         currentUser,
         isAuthenticated: Boolean(currentUser),
+        isLoading,
+        authError,
         role: currentUser?.role || null,
         login,
-        register,
         logout,
         updateProfile,
         refreshUser,

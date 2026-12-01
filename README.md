@@ -117,19 +117,13 @@ InkSpace uses a minimal, editorial visual language designed to keep attention on
 - **Lucide React** — interface icons.
 - **Motion** — UI animations, if included in the current setup.
 
-### Backend
-
-<p>
-  <img src="https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js"/>
-  <img src="https://img.shields.io/badge/HTTP_API-Native_Node.js-444444?style=flat-square" alt="Native Node.js HTTP API"/>
-  <img src="https://img.shields.io/badge/Storage-JSON_Files-555555?style=flat-square&logo=json&logoColor=white" alt="JSON file storage"/>
-</p>
-
-- Native Node.js `http` module for HTTP server functionality.
-- Native `fs/promises` module for file-based persistence.
-- JSON files for development-stage data storage.
-- Modular routing, validation, and request handling.
-- No Express or MongoDB is required for the initial backend phase. The architecture can evolve as the project progresses.
+- **Frontend**: React 19, Vite 8, Tailwind CSS v4, React Router DOM 7
+- **Backend**: Node.js, Express 5, MongoDB, Mongoose
+- **Authentication**: Google Identity Services, JWT in an HttpOnly cookie, password sign-in
+- **Icons**: Lucide React
+- **Animations**: Framer Motion
+- **Code Quality**: Oxlint
+- **CI/CD**: GitHub Actions (Continuous Integration & GitHub Pages Deployment)
 
 ---
 
@@ -176,45 +170,30 @@ InkSpace/
 │   ├── src/
 │   │   ├── assets/
 │   │   ├── components/
-│   │   │   ├── common/
-│   │   │   ├── layout/
-│   │   │   ├── blog/
-│   │   │   ├── auth/
-│   │   │   ├── dashboard/
-│   │   │   └── admin/
-│   │   ├── pages/
-│   │   │   ├── public/
-│   │   │   ├── auth/
-│   │   │   ├── dashboard/
-│   │   │   └── admin/
-│   │   ├── layouts/
-│   │   ├── routes/
-│   │   ├── services/
-│   │   ├── context/
-│   │   ├── hooks/
-│   │   ├── data/
-│   │   ├── utils/
-│   │   ├── App.jsx
-│   │   ├── main.jsx
-│   │   └── index.css
-│   └── package.json
-│
+│   │   │   ├── common/            # Buttons, Inputs, Skeletons, Dev Navigator
+│   │   │   ├── layout/            # Navbar, Footer, Sidebars
+│   │   │   └── blog/              # Editorial BlogCard, CategoryCard
+│   │   ├── layouts/               # Public, Author Dashboard, Admin Shells
+│   │   ├── pages/                 # Public, Author, and Admin routes
+│   │   ├── routes/                # React Router mapping
+│   │   ├── data/                  # Mock editorial data
+│   │   ├── index.css              # Tailwind v4 theme & typography
+│   │   └── main.jsx               # Entrypoint
+│   ├── package.json
+│   └── vite.config.js
 ├── Server/
-│   ├── data/
-│   │   ├── users.json
-│   │   ├── posts.json
-│   │   └── comments.json
-│   ├── routes/
-│   ├── controllers/
-│   ├── services/
-│   ├── utils/
-│   ├── middleware/
-│   ├── router.js
-│   ├── server.js
-│   └── package.json
-│
-├── .gitignore
-└── README.md
+│   ├── src/
+│   │   ├── config/                 # Environment and MongoDB connection
+│   │   ├── controllers/            # Authentication and post handlers
+│   │   ├── middleware/             # Validation, auth, errors, rate limits
+│   │   ├── models/                 # Mongoose User and Post models
+│   │   ├── routes/                 # Express API routes
+│   │   └── services/               # Google token verification and JSON import
+│   ├── data/                       # Legacy JSON import sources
+│   ├── test/
+│   ├── .env.example
+│   └── server.js
+└── LICENSE                        # MIT License
 ```
 
 *The tree represents the intended project organization. Actual files may differ while implementation is in progress.*
@@ -238,37 +217,60 @@ cd InkSpace
 ```
 *Replace the placeholder with your actual repository URL.*
 
-### 2. Install frontend dependencies
+# Install backend and frontend dependencies
+npm --prefix Server install
+npm --prefix client install
 
-```bash
-cd client
-npm install
-```
+# Configure the backend and client environment files
+Copy-Item Server/.env.example Server/.env
+Copy-Item client/.env.example client/.env.local
 
-### 3. Start the frontend
-
-```bash
+# Start the API and frontend in separate terminals
+npm run server
 npm run dev
 ```
 Open the local URL printed by Vite in your terminal.
 
 ### 4. Start the backend
 
-Once the Node.js server has been implemented, open a second terminal:
+### Backend configuration
+
+Set `MONGODB_URI`, `JWT_SECRET` (at least 32 characters), and `FRONTEND_URL` in
+`Server/.env`. Add the Google OAuth **Web application client ID** to
+`GOOGLE_CLIENT_ID` in `Server/.env` and `VITE_GOOGLE_CLIENT_ID` in
+`client/.env.local`; the client ID is public, but Google client secrets must
+never be placed in the frontend. `FRONTEND_URL` accepts a comma-separated
+allowlist of exact origins. For a separately hosted frontend/API, use HTTPS and
+set `COOKIE_SECURE=true`; cross-site deployments also need
+`COOKIE_SAME_SITE=none`.
+
+On the first successful backend startup, the server imports existing JSON posts
+and users into MongoDB without overwriting existing database records. Keep the
+JSON files until the import has been verified and backed up.
+
+The backend exposes `GET /api/health`, published post listing/detail, password
+registration/login, Google sign-in, session lookup/logout, and authenticated
+post creation. The existing author/admin screens still contain browser-local
+mock content; only API-backed operations are persisted by this backend.
+
+For GitHub Pages deployments, configure the repository Actions variables
+`VITE_API_URL` (the publicly reachable Express API origin) and
+`VITE_GOOGLE_CLIENT_ID`. Add the frontend origin to both the Google OAuth
+client's authorized JavaScript origins and the backend `FRONTEND_URL` allowlist.
+OAuth sign-in must be verified with a real client ID and authorized browser
+origin.
+
+### Production Build & Linting
 
 ```bash
-cd Server
-npm install
-npm start
-```
+# Run code linter
+npm --prefix client run lint
 
-The final command requires a `start` script in `Server/package.json`. For example:
-```json
-{
-  "scripts": {
-    "start": "node server.js"
-  }
-}
+# Build for production
+npm --prefix client run build
+
+# Run backend integration tests (requires a reachable MongoDB instance)
+npm test
 ```
 
 If the backend has not been implemented yet, continue running the frontend independently with its mock data.
