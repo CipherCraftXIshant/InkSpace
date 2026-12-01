@@ -205,6 +205,48 @@ async function runTests() {
     assertTest(createdPost.status === 201, 'Authenticated author can create a MongoDB post');
     assertTest(createdPost.body.data.author.name === 'Updated Test Author', 'Post author is taken from the verified session');
 
+    const myPosts = await loginAgent.get('/api/posts/my/posts');
+    assertTest(myPosts.status === 200 && myPosts.body.data.length >= 1, 'Author can fetch their own posts');
+
+    const updatedPost = await loginAgent.put(`/api/posts/${createdPost.body.data.id}`).send({
+      excerpt: 'Updated editorial excerpt for MongoDB post.',
+    });
+    assertTest(
+      updatedPost.status === 200 && updatedPost.body.data.excerpt.includes('Updated editorial excerpt'),
+      'Author can update their own post'
+    );
+
+    const likedPost = await request(app).post(`/api/posts/${createdPost.body.data.id}/like`).send({});
+    assertTest(likedPost.status === 200 && likedPost.body.likes === 1, 'Post like counter increments in MongoDB');
+
+    const commentRes = await loginAgent.post('/api/comments').send({
+      postSlug: createdPost.body.data.slug,
+      content: 'Great insights on MongoDB persistence!',
+    });
+    assertTest(commentRes.status === 201 && commentRes.body.data.author.name === 'Updated Test Author', 'Authenticated user can create a comment');
+
+    const commentsList = await request(app).get(`/api/comments/post/${createdPost.body.data.slug}`);
+    assertTest(commentsList.status === 200 && commentsList.body.count === 1, 'Approved comments load for post slug');
+
+    const nonAdminUsersAttempt = await loginAgent.get('/api/users');
+    assertTest(nonAdminUsersAttempt.status === 403, 'Non-admin author is blocked from admin user list');
+
+    const authorDbUser = await User.findOne({ email: 'author.test@example.com' });
+    const adminBearerToken = jwt.sign(
+      { sub: authorDbUser._id.toString() },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h', issuer: 'inkspace' }
+    );
+    await User.updateOne({ _id: authorDbUser._id }, { role: 'admin' });
+    const adminOverview = await request(app)
+      .get('/api/users/stats/overview')
+      .set('Authorization', `Bearer ${adminBearerToken}`);
+    assertTest(adminOverview.status === 200 && adminOverview.body.data.totalPosts >= 1, 'Bearer JWT admin can read overview stats');
+    await User.updateOne({ _id: authorDbUser._id }, { role: 'author' });
+
+    const deletedPost = await loginAgent.delete(`/api/posts/${createdPost.body.data.id}`);
+    assertTest(deletedPost.status === 200, 'Author can delete their own post');
+
     const googleAgent = request.agent(app);
     const googleLogin = await googleAgent.post('/api/auth/google').send({
       credential: 'valid-test-google-id-token',

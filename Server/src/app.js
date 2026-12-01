@@ -4,9 +4,10 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import mongoose from 'mongoose';
 import { config } from './config/env.js';
-import { AppError } from './utils/errors.js';
 import { createAuthRoutes } from './routes/authRoutes.js';
 import postRoutes from './routes/postRoutes.js';
+import commentRoutes from './routes/commentRoutes.js';
+import userRoutes from './routes/userRoutes.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
 import { validateOrigin } from './middleware/validateOrigin.js';
 
@@ -33,8 +34,11 @@ export function createApp(options = {}) {
     message: 'InkSpace Express API is running!',
     endpoints: {
       health: '/api/health',
+      auth: '/api/auth',
       posts: '/api/posts',
       singlePost: '/api/posts/:slug',
+      comments: '/api/comments/post/:slug',
+      users: '/api/users',
     },
     clientUrl: config.frontendOrigins[0],
     timestamp: new Date().toISOString(),
@@ -54,6 +58,8 @@ export function createApp(options = {}) {
 
   app.use('/api/auth', createAuthRoutes(options.verifyGoogleToken));
   app.use('/api/posts', postRoutes);
+  app.use('/api/comments', commentRoutes);
+  app.use('/api/users', userRoutes);
   app.use(notFound);
   app.use(errorHandler);
 

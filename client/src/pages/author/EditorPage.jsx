@@ -22,6 +22,7 @@ import {
   getAuthorPostById,
   saveAuthorPost,
 } from '../../utils/storage.js';
+import { createPost, updatePost } from '../../services/api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 
 // Curated high-res editorial cover presets
@@ -173,7 +174,7 @@ function EditorContent({ id }) {
   };
 
   // Save / Publish Action
-  const handleSave = (targetStatus = 'Draft') => {
+  const handleSave = async (targetStatus = 'Draft') => {
     const validationErrors = validateForm();
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
@@ -184,42 +185,64 @@ function EditorContent({ id }) {
     setErrors({});
     setIsSaving(true);
 
-    setTimeout(() => {
-      const postPayload = {
-        id: id || existingPost?.id,
-        title: title.trim(),
-        slug: slug.trim() || slugify(title),
-        excerpt: excerpt.trim(),
-        content,
-        category,
-        categorySlug: slugify(category),
-        coverImage,
-        tags,
-        readingTime,
-        status: targetStatus,
-      };
+    const postPayload = {
+      id: id || existingPost?.id,
+      title: title.trim(),
+      slug: slug.trim() || slugify(title),
+      excerpt: excerpt.trim(),
+      content,
+      category,
+      categorySlug: slugify(category),
+      coverImage,
+      tags,
+      readingTime,
+      status: targetStatus,
+    };
 
-      const saved = saveAuthorPost(postPayload);
-      setIsDirty(false);
-      setIsSaving(false);
+    let serverSavedPost = null;
+    try {
+      if (id && existingPost?.id) {
+        try {
+          const result = await updatePost(existingPost.id, postPayload);
+          serverSavedPost = result?.data || null;
+        } catch (updateErr) {
+          if (updateErr?.status === 404) {
+            const result = await createPost(postPayload);
+            serverSavedPost = result?.data || null;
+          } else {
+            throw updateErr;
+          }
+        }
+      } else {
+        const result = await createPost(postPayload);
+        serverSavedPost = result?.data || null;
+      }
+    } catch (apiError) {
+      // Keep graceful local fallback when backend is unreachable or editing local drafts
+      console.warn('Backend sync skipped, saving locally:', apiError.message);
+    }
 
-      setToastMessage(
-        targetStatus === 'Published'
-          ? 'Story published successfully!'
-          : 'Draft saved to your workspace.'
-      );
+    const saved = saveAuthorPost({
+      ...postPayload,
+      ...(serverSavedPost?.id ? { id: serverSavedPost.id } : {}),
+      ...(serverSavedPost?.slug ? { slug: serverSavedPost.slug } : {}),
+    });
+    setIsDirty(false);
+    setIsSaving(false);
 
-      // If newly created, replace URL to edit mode
-      // After publishing, return to the dashboard
-      if (targetStatus === 'Published') {
-        navigate('/dashboard');
-      } else if (!id && saved.id) {
-        // Keep newly saved drafts in the editor
-        navigate(`/dashboard/editor/${saved.id}`, { replace: true });
-      } 
+    setToastMessage(
+      targetStatus === 'Published'
+        ? 'Story published successfully!'
+        : 'Draft saved to your workspace.'
+    );
 
-      setTimeout(() => setToastMessage(''), 4000);
-    }, 400);
+    if (targetStatus === 'Published') {
+      navigate('/dashboard');
+    } else if (!id && saved.id) {
+      navigate(`/dashboard/editor/${saved.id}`, { replace: true });
+    }
+
+    setTimeout(() => setToastMessage(''), 4000);
   };
 
   // Safe Editorial Markdown Renderer (Zero unsafe scripts)

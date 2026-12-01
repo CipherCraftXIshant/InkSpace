@@ -10,6 +10,11 @@ function postDate(post) {
   return new Date(post.publishedAt || post.createdAt || post.dateTimestamp || 0).getTime();
 }
 
+function estimateReadingTime(content) {
+  const words = content.trim().split(/\s+/).filter(Boolean).length;
+  return `${Math.max(1, Math.ceil(words / 200))} min read`;
+}
+
 export async function getPosts(request, response) {
   const allPosts = (await Post.find({ status: /^published$/i }).lean()).map(serializePost);
   let filtered = allPosts;
@@ -34,7 +39,16 @@ export async function getPosts(request, response) {
     );
   }
 
-  filtered = filtered.filter(isPublished).sort((a, b) => postDate(b) - postDate(a));
+  const sortBy = request.query.sortBy || 'newest';
+  filtered = filtered.filter(isPublished).sort((a, b) => {
+    if (sortBy === 'popular') {
+      return (b.views || 0) - (a.views || 0) || (b.likes || 0) - (a.likes || 0);
+    }
+    if (sortBy === 'oldest') {
+      return postDate(a) - postDate(b);
+    }
+    return postDate(b) - postDate(a);
+  });
 
   const requestedPage = Number.parseInt(request.query.page, 10);
   const requestedLimit = Number.parseInt(request.query.limit, 10);
@@ -60,15 +74,47 @@ export async function getPosts(request, response) {
   });
 }
 
+export async function getMyPosts(request, response) {
+  const posts = await Post.find({
+    $or: [
+      { 'author.id': request.user.id },
+      { 'author.name': request.user.fullName },
+    ],
+  }).lean();
+
+  const serialized = posts.map(serializePost).sort((a, b) => postDate(b) - postDate(a));
+  return response.json({
+    success: true,
+    count: serialized.length,
+    data: serialized,
+  });
+}
+
 export async function getPostBySlug(request, response) {
   const slug = request.params.slug.toLowerCase();
   const post = await Post.findOne({ slug }).lean();
-  if (!post || !isPublished(post)) {
+
+  if (!post) {
     return response.status(404).json({
       success: false,
       error: 'Post not found or is unpublished',
       slug: request.params.slug,
     });
+  }
+
+  if (!isPublished(post)) {
+    const canViewUnpublished =
+      request.user &&
+      (request.user.role === 'admin' ||
+        (post.author?.id && post.author.id === request.user.id));
+
+    if (!canViewUnpublished) {
+      return response.status(404).json({
+        success: false,
+        error: 'Post not found or is unpublished',
+        slug: request.params.slug,
+      });
+    }
   }
 
   return response.json({ success: true, data: serializePost(post) });
@@ -79,12 +125,18 @@ export async function createPost(request, response) {
   const title = body.title.trim();
   const allSlugs = await Post.find({}, { slug: 1, _id: 0 }).lean();
   const slug = generateUniqueSlug(title, allSlugs);
-  const status = body.status?.toLowerCase() === 'published' ? 'Published' : 'Draft';
+  const requestedStatus = typeof body.status === 'string' ? body.status.toLowerCase() : 'draft';
+  const status =
+    requestedStatus === 'published'
+      ? 'Published'
+      : requestedStatus === 'scheduled'
+        ? 'Scheduled'
+        : 'Draft';
   const content = body.content.trim();
   const now = new Date().toISOString();
   const category = body.category?.trim() || 'General';
-  const wordCount = content.split(/\s+/).length;
   const author = {
+    id: request.user.id,
     name: request.user.fullName,
     role: request.user.role === 'admin' ? 'Administrator' : 'Author',
     avatar: request.user.profilePicture || '',
@@ -105,7 +157,7 @@ export async function createPost(request, response) {
       'https://images.unsplash.com/photo-1499750310107-5fef28a66643?auto=format&fit=crop&w=1200&q=80',
     author,
     status,
-    readingTime: body.readingTime || `${Math.max(1, Math.ceil(wordCount / 200))} min read`,
+    readingTime: body.readingTime || estimateReadingTime(content),
     views: 0,
     likes: 0,
     createdAt: now,
@@ -126,5 +178,111 @@ export async function createPost(request, response) {
     success: true,
     message: 'Post created successfully',
     data: serializePost(post),
+  });
+}
+
+export async function updatePost(request, response) {
+  const post = await Post.findOne({ id: request.params.id });
+  if (!post) {
+    throw new AppError(404, 'Post not found.');
+  }
+
+  const isOwner = Boolean(post.author?.id && post.author.id === request.user.id);
+  const isAdmin = request.user.role === 'admin';
+  if (!isOwner && !isAdmin) {
+    throw new AppError(403, 'You do not have permission to modify this article.');
+  }
+
+  const body = request.body || {};
+
+  if (typeof body.title === 'string' && body.title.trim() && body.title.trim() !== post.title) {
+    const newTitle = body.title.trim();
+    const otherSlugs = await Post.find({ id: { $ne: post.id } }, { slug: 1, _id: 0 }).lean();
+    post.title = newTitle;
+    post.slug = generateUniqueSlug(newTitle, otherSlugs);
+  }
+
+  if (typeof body.subtitle === 'string') {
+    post.set('subtitle', body.subtitle.trim());
+  }
+  if (typeof body.excerpt === 'string') {
+    post.set('excerpt', body.excerpt.trim());
+  }
+  if (typeof body.content === 'string' && body.content.trim()) {
+    const cleanContent = body.content.trim();
+    post.content = cleanContent;
+    post.set('readingTime', body.readingTime || estimateReadingTime(cleanContent));
+  }
+  if (typeof body.category === 'string' && body.category.trim()) {
+    const cleanCategory = body.category.trim();
+    post.category = cleanCategory;
+    post.categorySlug = slugify(cleanCategory);
+  }
+  if (Array.isArray(body.tags)) {
+    post.tags = body.tags.map((tag) => String(tag).trim()).filter(Boolean);
+  }
+  if (typeof body.coverImage === 'string' && body.coverImage.trim()) {
+    post.set('coverImage', body.coverImage.trim());
+  }
+
+  const now = new Date().toISOString();
+  if (typeof body.status === 'string') {
+    const normalized = body.status.toLowerCase();
+    const nextStatus =
+      normalized === 'published'
+        ? 'Published'
+        : normalized === 'scheduled'
+          ? 'Scheduled'
+          : 'Draft';
+
+    if (nextStatus === 'Published' && post.status !== 'Published') {
+      post.set('publishedAt', now);
+    }
+    post.status = nextStatus;
+  }
+
+  post.set('updatedAt', now);
+  await post.save();
+
+  return response.json({
+    success: true,
+    message: 'Post updated successfully',
+    data: serializePost(post),
+  });
+}
+
+export async function deletePost(request, response) {
+  const post = await Post.findOne({ id: request.params.id }).lean();
+  if (!post) {
+    throw new AppError(404, 'Post not found.');
+  }
+
+  const isOwner = Boolean(post.author?.id && post.author.id === request.user.id);
+  const isAdmin = request.user.role === 'admin';
+  if (!isOwner && !isAdmin) {
+    throw new AppError(403, 'You do not have permission to delete this article.');
+  }
+
+  await Post.deleteOne({ id: post.id });
+  return response.json({
+    success: true,
+    message: 'Post deleted successfully',
+  });
+}
+
+export async function toggleLikePost(request, response) {
+  const post = await Post.findOneAndUpdate(
+    { id: request.params.id },
+    { $inc: { likes: 1 } },
+    { returnDocument: 'after' }
+  ).lean();
+
+  if (!post) {
+    throw new AppError(404, 'Post not found.');
+  }
+
+  return response.json({
+    success: true,
+    likes: post.likes || 0,
   });
 }

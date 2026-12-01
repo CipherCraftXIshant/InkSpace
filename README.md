@@ -30,7 +30,7 @@ Inspired by modern editorial websites, InkSpace focuses on thoughtful typography
 
 Whether someone wants to explore technology, share a personal perspective, or publish their next big idea, InkSpace aims to provide a place where good stories find their readers.
 
-The project is being developed incrementally, starting with a responsive React frontend and progressing toward a native Node.js backend with JSON-file persistence.
+The project is built with a responsive React + Tailwind CSS frontend paired with an Express.js + MongoDB backend secured by JWT sessions and Google OAuth.
 
 > **Our philosophy:** Great content deserves an equally thoughtful experience.
 
@@ -129,34 +129,29 @@ InkSpace uses a minimal, editorial visual language designed to keep attention on
 
 ## 🏗️ Architecture
 
-InkSpace separates the user interface, API communication, server-side logic, and data persistence.
+InkSpace separates the user interface, API communication, server-side logic, and MongoDB persistence.
 
 ```mermaid
 flowchart TD
     A[React + Tailwind Frontend] --> B[API Service Layer]
-    B -->|HTTP + JSON| C[Native Node.js HTTP Server]
-    C --> D[Request Router]
-    D --> E[Route Handlers]
-    E --> F[Controllers / Business Logic]
-    F --> G[JSON File Handler]
-    G --> H[(users.json)]
-    G --> I[(posts.json)]
-    G --> J[(comments.json)]
+    B -->|HTTP + JSON + HttpOnly JWT / Bearer| C[Express 5 HTTP Server]
+    C --> D[Security, CORS & Origin Middleware]
+    D --> E[Auth & Role Middleware]
+    E --> F[Route Handlers & Controllers]
+    F --> G[Mongoose ODM Models]
+    G --> H[(MongoDB: users)]
+    G --> I[(MongoDB: posts)]
+    G --> J[(MongoDB: comments)]
 ```
 
 ### Request lifecycle
 
 1. A user interacts with a page or form.
-2. The frontend sends an HTTP request through its API service.
-3. The native Node.js server matches the route and HTTP method.
-4. The relevant handler validates and processes the request.
-5. The file-handling layer reads or updates the relevant JSON data.
-6. The server returns a JSON response to the frontend.
-
-This structure keeps responsibilities separate and makes future maintenance easier.
-
-> [!NOTE]  
-> JSON-file storage is intended for learning and local development. It is not a substitute for a production database or a multi-user transactional storage system.
+2. The frontend sends an HTTP request through [`client/src/services/api.js`](client/src/services/api.js) with credentials (`inkspace_session` cookie or Bearer JWT).
+3. The Express server applies Helmet, CORS, origin checks, and rate-limiting middleware.
+4. `express-validator` and JWT `authenticate` / `requireRole` middleware validate inputs and permissions.
+5. Controllers process business logic through Mongoose schemas (`User`, `Post`, `Comment`).
+6. The server returns a structured JSON response to the frontend.
 
 ---
 
@@ -170,33 +165,36 @@ InkSpace/
 │   ├── src/
 │   │   ├── assets/
 │   │   ├── components/
-│   │   │   ├── common/            # Buttons, Inputs, Skeletons, Dev Navigator
+│   │   │   ├── common/            # Buttons, Inputs, ProtectedRoute, GoogleSignInButton
 │   │   │   ├── layout/            # Navbar, Footer, Sidebars
 │   │   │   └── blog/              # Editorial BlogCard, CategoryCard
 │   │   ├── layouts/               # Public, Author Dashboard, Admin Shells
 │   │   ├── pages/                 # Public, Author, and Admin routes
 │   │   ├── routes/                # React Router mapping
-│   │   ├── data/                  # Mock editorial data
+│   │   ├── services/              # API client (api.js)
+│   │   ├── context/               # AuthContext, ThemeContext
+│   │   ├── data/                  # Mock editorial fallback data
 │   │   ├── index.css              # Tailwind v4 theme & typography
 │   │   └── main.jsx               # Entrypoint
 │   ├── package.json
 │   └── vite.config.js
 ├── Server/
 │   ├── src/
-│   │   ├── config/                 # Environment and MongoDB connection
-│   │   ├── controllers/            # Authentication and post handlers
-│   │   ├── middleware/             # Validation, auth, errors, rate limits
-│   │   ├── models/                 # Mongoose User and Post models
-│   │   ├── routes/                 # Express API routes
-│   │   └── services/               # Google token verification and JSON import
-│   ├── data/                       # Legacy JSON import sources
-│   ├── test/
+│   │   ├── config/                # Environment and MongoDB connection
+│   │   ├── controllers/           # Auth, Post, Comment, and User controllers
+│   │   ├── middleware/            # Validation, JWT auth, errors, rate limits, origin check
+│   │   ├── models/                # Mongoose User, Post, and Comment models
+│   │   ├── routes/                # Express API routes
+│   │   ├── services/              # Google token verification and legacy JSON import
+│   │   └── utils/                 # Errors, scrypt password hashing, JWT session cookies
+│   ├── data/                      # Legacy JSON import sources
+│   ├── test/                      # Automated Express + MongoDB + supertest suite
 │   ├── .env.example
-│   └── server.js
+│   ├── server.js
+│   └── package.json
+├── package.json
 └── LICENSE                        # MIT License
 ```
-
-*The tree represents the intended project organization. Actual files may differ while implementation is in progress.*
 
 ---
 
@@ -205,9 +203,10 @@ InkSpace/
 ### Prerequisites
 
 Install the following before running the project:
-- [Node.js](https://nodejs.org/) — a current LTS release is recommended.
-- **npm** — included with Node.js.
-- **Git** — for version control.
+- [Node.js](https://nodejs.org/) (>= 20.x recommended)
+- **npm** — included with Node.js
+- [MongoDB](https://www.mongodb.com/) — local `mongod` or MongoDB Atlas URI
+- **Git** — for version control
 
 ### 1. Clone the repository
 
@@ -215,52 +214,37 @@ Install the following before running the project:
 git clone <YOUR_GITHUB_REPOSITORY_URL>
 cd InkSpace
 ```
-*Replace the placeholder with your actual repository URL.*
 
+### 2. Install dependencies & configure environment
+
+```bash
 # Install backend and frontend dependencies
 npm --prefix Server install
 npm --prefix client install
 
 # Configure the backend and client environment files
-Copy-Item Server/.env.example Server/.env
-Copy-Item client/.env.example client/.env.local
+cp Server/.env.example Server/.env
+cp client/.env.example client/.env.local
+```
 
-# Start the API and frontend in separate terminals
+### 3. Start backend and frontend
+
+```bash
+# Terminal 1: Start Express + MongoDB backend (port 4000)
 npm run server
+
+# Terminal 2: Start Vite React frontend (port 5173)
 npm run dev
 ```
-Open the local URL printed by Vite in your terminal.
-
-### 4. Start the backend
+Open the local URL printed by Vite in your terminal (`http://localhost:5173`).
 
 ### Backend configuration
 
-Set `MONGODB_URI`, `JWT_SECRET` (at least 32 characters), and `FRONTEND_URL` in
-`Server/.env`. Add the Google OAuth **Web application client ID** to
-`GOOGLE_CLIENT_ID` in `Server/.env` and `VITE_GOOGLE_CLIENT_ID` in
-`client/.env.local`; the client ID is public, but Google client secrets must
-never be placed in the frontend. `FRONTEND_URL` accepts a comma-separated
-allowlist of exact origins. For a separately hosted frontend/API, use HTTPS and
-set `COOKIE_SECURE=true`; cross-site deployments also need
-`COOKIE_SAME_SITE=none`.
+Set `MONGODB_URI`, `JWT_SECRET` (at least 32 characters), and `FRONTEND_URL` in `Server/.env`. Add the Google OAuth **Web application client ID** to `GOOGLE_CLIENT_ID` in `Server/.env` and `VITE_GOOGLE_CLIENT_ID` in `client/.env.local`; the client ID is public, but Google client secrets must never be placed in the frontend. `FRONTEND_URL` accepts a comma-separated allowlist of exact origins. For a separately hosted frontend/API, use HTTPS and set `COOKIE_SECURE=true`; cross-site deployments also need `COOKIE_SAME_SITE=none`.
 
-On the first successful backend startup, the server imports existing JSON posts
-and users into MongoDB without overwriting existing database records. Keep the
-JSON files until the import has been verified and backed up.
+On first startup, the server idempotently imports legacy JSON posts and users from `Server/data/` into MongoDB without overwriting existing records.
 
-The backend exposes `GET /api/health`, published post listing/detail, password
-registration/login, Google sign-in, session lookup/logout, and authenticated
-post creation. The existing author/admin screens still contain browser-local
-mock content; only API-backed operations are persisted by this backend.
-
-For GitHub Pages deployments, configure the repository Actions variables
-`VITE_API_URL` (the publicly reachable Express API origin) and
-`VITE_GOOGLE_CLIENT_ID`. Add the frontend origin to both the Google OAuth
-client's authorized JavaScript origins and the backend `FRONTEND_URL` allowlist.
-OAuth sign-in must be verified with a real client ID and authorized browser
-origin.
-
-### Production Build & Linting
+### Production Build, Linting & Tests
 
 ```bash
 # Run code linter
@@ -273,60 +257,54 @@ npm --prefix client run build
 npm test
 ```
 
-If the backend has not been implemented yet, continue running the frontend independently with its mock data.
+### Verify the API
 
-### 5. Verify the API
-
-After the server is running, the health-check endpoint should be accessible at:
+After starting the server, the health-check endpoint is available at:
 ```text
 http://localhost:4000/api/health
 ```
-*The endpoint will be available once implemented.*
 
 ---
 
 ## 🔌 API Overview
 
-The following endpoints describe the planned API surface. They should be documented as implemented only after they have been built and tested.
-
-| Method | Endpoint | Purpose |
-| :--- | :--- | :--- |
-| `GET` | `/api/health` | Check server availability |
-| `GET` | `/api/posts` | Retrieve published posts |
-| `GET` | `/api/posts/:slug` | Retrieve a published article |
-| `POST` | `/api/posts` | Create a post |
-| `PUT` | `/api/posts/:id` | Update a post |
-| `DELETE` | `/api/posts/:id` | Delete a post |
-| `POST` | `/api/auth/signup` | Register a user |
-| `POST` | `/api/auth/login` | Authenticate a user |
-| `GET` | `/api/users/me` | Retrieve the current user profile |
-| `GET` | `/api/posts/:id/comments` | Retrieve article comments |
-| `POST` | `/api/comments` | Create a comment |
-
-Additional endpoints for bookmarks, likes, roles, and moderation can be introduced in later development phases.
-
-> [!WARNING]  
-> **Security:** Write and administration endpoints must be protected before the API is exposed to users. Client-side route guards alone do not provide server-side authorization.
+| Method | Endpoint | Access | Purpose |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/health` | Public | Check server and MongoDB availability |
+| `POST` | `/api/auth/register` | Public | Register a new user account |
+| `POST` | `/api/auth/login` | Public | Authenticate user and set JWT session cookie |
+| `POST` | `/api/auth/google` | Public | Authenticate or link account with Google ID token |
+| `GET` | `/api/auth/me` | Protected (JWT) | Retrieve current authenticated user profile |
+| `PATCH` | `/api/auth/profile` | Protected (JWT) | Update current user's name, avatar, headline, bio |
+| `POST` | `/api/auth/logout` | Public | Clear session cookie |
+| `GET` | `/api/posts` | Public | Retrieve published posts (search, category, sort, pagination) |
+| `GET` | `/api/posts/my/posts` | Protected (Author/Admin) | Retrieve all posts authored by current user |
+| `GET` | `/api/posts/:slug` | Public / Author | Retrieve an article by slug |
+| `POST` | `/api/posts` | Protected (Author/Admin) | Create a new post |
+| `PUT` | `/api/posts/:id` | Protected (Owner/Admin) | Update an existing post |
+| `DELETE` | `/api/posts/:id` | Protected (Owner/Admin) | Delete a post |
+| `POST` | `/api/posts/:id/like` | Public | Increment article like counter |
+| `GET` | `/api/comments/post/:slug` | Public | Retrieve approved article comments |
+| `POST` | `/api/comments` | Public / Optional Auth | Create a comment |
+| `DELETE` | `/api/comments/:id` | Protected (Owner/Admin) | Delete a comment |
+| `PATCH` | `/api/comments/:id/moderate` | Protected (Admin) | Approve or flag a comment |
+| `GET` | `/api/users` | Protected (Admin) | List and filter users |
+| `PATCH` | `/api/users/:id/role` | Protected (Admin) | Update user role or status |
+| `GET` | `/api/users/stats/overview` | Protected (Admin) | Retrieve aggregate platform statistics |
 
 ---
 
 ## 🗺️ Roadmap
 
-InkSpace is being developed in incremental phases.
-
-- [x] Frontend foundation and initial page layouts
-- [x] Editorial visual direction and reusable UI planning
-- [x] Native Node.js HTTP server
-- [x] JSON-file storage utilities
-- [x] Public post endpoints
-- [x] Frontend-to-backend integration
-- [ ] User registration and authentication
-- [ ] Blog post CRUD and publishing workflow
-- [ ] Comments, likes, and bookmarks
-- [ ] Admin functionality and role-based authorization
-- [ ] Testing, security review, and deployment
-
-*Update these checkboxes as each milestone is actually completed.*
+- [x] Frontend foundation and editorial UI
+- [x] Express 5 REST API architecture
+- [x] MongoDB & Mongoose persistence (`User`, `Post`, `Comment`)
+- [x] Password authentication, Google OAuth, and JWT HttpOnly sessions
+- [x] Blog post CRUD, likes, and publishing workflow
+- [x] Comments API and moderation controls
+- [x] Admin user management & overview statistics API
+- [x] Automated backend integration tests (`supertest`) & frontend lint/build CI
+- [ ] Production deployment & cloud hosting
 
 ---
 

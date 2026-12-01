@@ -25,7 +25,14 @@ import {
   isBookmarked,
   getArticleComments,
   addArticleComment,
+  getAuthorPostById,
 } from '../../utils/storage.js';
+import {
+  fetchComments,
+  fetchPostBySlug,
+  postComment,
+  toggleLikePost,
+} from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 
@@ -34,11 +41,15 @@ const FALLBACK_HERO =
 
 function BlogDetailContent({ slug }) {
   const { currentUser } = useAuth();
-  const article = MOCK_ARTICLES.find(
-    (a) => a.slug.toLowerCase() === slug?.toLowerCase()
-  );
+  const initialLocalArticle =
+    MOCK_ARTICLES.find((a) => a.slug.toLowerCase() === slug?.toLowerCase()) ||
+    getAuthorPostById(slug);
 
-  useDocumentTitle(article ? article.title : 'Story Not Found');
+  const [fetchedArticle, setFetchedArticle] = useState(null);
+  const [isLoadingArticle, setIsLoadingArticle] = useState(!initialLocalArticle);
+  const article = initialLocalArticle || fetchedArticle;
+
+  useDocumentTitle(article ? article.title : isLoadingArticle ? 'Loading Story...' : 'Story Not Found');
 
   // Reading progress state (0% to 100%)
   const [readingProgress, setReadingProgress] = useState(0);
@@ -58,6 +69,54 @@ function BlogDetailContent({ slug }) {
   const [commentText, setCommentText] = useState('');
   const [commentError, setCommentError] = useState('');
   const [commentSuccess, setCommentSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!slug) return undefined;
+
+    let cancelled = false;
+    if (!initialLocalArticle) {
+      fetchPostBySlug(slug)
+        .then((res) => {
+          if (!cancelled && res?.success && res.data) {
+            setFetchedArticle(res.data);
+            setLikeCount(res.data.likes || 0);
+            setLiked(isLiked(res.data.id));
+            setBookmarked(isBookmarked(res.data.id));
+            setComments(getArticleComments(res.data.slug, res.data.comments || []));
+          }
+        })
+        .catch(() => {
+          // Article not found on backend either; empty state handles it
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoadingArticle(false);
+        });
+    }
+
+    fetchComments(slug)
+      .then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res.data) && res.data.length > 0) {
+          const normalized = res.data.map((c) => ({
+            id: c.id,
+            author: typeof c.author === 'object' ? c.author.name : c.author,
+            avatar: typeof c.author === 'object' ? c.author.avatar : c.avatar,
+            date: c.date || (c.createdAt ? new Date(c.createdAt).toLocaleDateString() : 'Just now'),
+            content: c.content,
+          }));
+          setComments((prev) => {
+            const existingIds = new Set(normalized.map((item) => item.id));
+            return [...normalized, ...prev.filter((item) => !existingIds.has(item.id))];
+          });
+        }
+      })
+      .catch(() => {
+        // Offline / local fallback already loaded
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialLocalArticle, slug]);
 
   // Share action: Web Share API with clipboard fallback
   const handleShare = async () => {
@@ -95,11 +154,22 @@ function BlogDetailContent({ slug }) {
   };
 
   // Like button handler
-  const handleToggleLike = () => {
+  const handleToggleLike = async () => {
     if (!article) return;
     const res = toggleLike(article.id, article.likes || 0);
     setLiked(res.liked);
     setLikeCount(res.count);
+
+    if (res.liked) {
+      try {
+        const apiRes = await toggleLikePost(article.id);
+        if (typeof apiRes?.likes === 'number') {
+          setLikeCount(apiRes.likes);
+        }
+      } catch {
+        // Local count remains active when offline
+      }
+    }
   };
 
   // Bookmark button handler
@@ -120,7 +190,7 @@ function BlogDetailContent({ slug }) {
   };
 
   // Handle comment submit
-  const handleCommentSubmit = (e) => {
+  const handleCommentSubmit = async (e) => {
     e.preventDefault();
     setCommentError('');
 
@@ -133,7 +203,33 @@ function BlogDetailContent({ slug }) {
       return;
     }
 
-    const newComment = {
+    let persistedComment = null;
+    try {
+      const apiRes = await postComment({
+        postSlug: article.slug,
+        name: commentName.trim(),
+        content: commentText.trim(),
+      });
+      if (apiRes?.data) {
+        persistedComment = {
+          id: apiRes.data.id,
+          author:
+            typeof apiRes.data.author === 'object'
+              ? apiRes.data.author.name
+              : apiRes.data.author,
+          avatar:
+            typeof apiRes.data.author === 'object'
+              ? apiRes.data.author.avatar
+              : currentUser?.avatar,
+          date: 'Just now',
+          content: apiRes.data.content,
+        };
+      }
+    } catch {
+      // Fall back cleanly to local storage when backend is offline
+    }
+
+    const newComment = persistedComment || {
       id: `c-${Date.now()}`,
       author: commentName.trim(),
       content: commentText.trim(),
@@ -141,8 +237,8 @@ function BlogDetailContent({ slug }) {
       avatar: currentUser?.avatar || undefined,
     };
 
-    const updated = addArticleComment(article.slug, newComment);
-    setComments(updated);
+    addArticleComment(article.slug, newComment);
+    setComments((prev) => [newComment, ...prev.filter((c) => c.id !== newComment.id)]);
     setCommentText('');
     setCommentSuccess(true);
     setTimeout(() => setCommentSuccess(false), 3000);
@@ -161,6 +257,18 @@ function BlogDetailContent({ slug }) {
     window.addEventListener('scroll', calculateProgress, { passive: true });
     return () => window.removeEventListener('scroll', calculateProgress);
   }, []);
+
+  if (isLoadingArticle) {
+    return (
+      <Container className="py-20">
+        <div className="max-w-3xl mx-auto space-y-6 animate-pulse">
+          <div className="h-4 w-32 bg-[#ECECE8] dark:bg-[#27272A] rounded" />
+          <div className="h-10 w-3/4 bg-[#ECECE8] dark:bg-[#27272A] rounded" />
+          <div className="h-64 w-full bg-[#ECECE8] dark:bg-[#27272A] rounded-xl" />
+        </div>
+      </Container>
+    );
+  }
 
   if (!article) {
     return (
@@ -436,6 +544,44 @@ function BlogDetailContent({ slug }) {
 
                     return <p key={idx}>{section.text}</p>;
                   })
+                ) : article.content ? (
+                  article.content
+                    .split(/\n{2,}/)
+                    .filter(Boolean)
+                    .map((block, idx) => {
+                      const trimmed = block.trim();
+                      if (trimmed.startsWith('## ')) {
+                        return (
+                          <h2
+                            key={idx}
+                            className="font-serif text-2xl sm:text-3xl font-medium text-[#121212] dark:text-[#F4F4F6] pt-6"
+                          >
+                            {trimmed.slice(3)}
+                          </h2>
+                        );
+                      }
+                      if (trimmed.startsWith('### ')) {
+                        return (
+                          <h3
+                            key={idx}
+                            className="font-serif text-xl sm:text-2xl font-medium text-[#121212] dark:text-[#F4F4F6] pt-4"
+                          >
+                            {trimmed.slice(4)}
+                          </h3>
+                        );
+                      }
+                      if (trimmed.startsWith('> ')) {
+                        return (
+                          <blockquote
+                            key={idx}
+                            className="my-8 border-l-2 border-[#121212] dark:border-white pl-6 py-2 italic font-serif text-xl sm:text-2xl text-[#121212] dark:text-[#F4F4F6] bg-[#F9F9F7] dark:bg-[#18181B] rounded-r-lg"
+                          >
+                            {trimmed.slice(2)}
+                          </blockquote>
+                        );
+                      }
+                      return <p key={idx}>{trimmed}</p>;
+                    })
                 ) : (
                   <p>{article.excerpt}</p>
                 )}

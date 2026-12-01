@@ -11,9 +11,10 @@ export async function migrateLegacyJsonData() {
   let importedPosts = 0;
   for (const post of legacyPosts) {
     if (!post.id || !post.slug) continue;
+    const normalizedSlug = post.slug.toLowerCase();
     const result = await Post.updateOne(
-      { id: String(post.id) },
-      { $setOnInsert: { ...post, id: String(post.id), slug: post.slug.toLowerCase() } },
+      { $or: [{ id: String(post.id) }, { slug: normalizedSlug }] },
+      { $setOnInsert: { ...post, id: String(post.id), slug: normalizedSlug } },
       { upsert: true }
     );
     if (result.upsertedCount) importedPosts += 1;

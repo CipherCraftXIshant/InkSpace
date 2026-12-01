@@ -152,3 +152,51 @@ export function updateAccountProfile({ name, avatar, headline, bio }) {
     },
   });
 }
+
+export function createPost(postData) {
+  return authRequest('/api/posts', {
+    method: 'POST',
+    payload: postData,
+  });
+}
+
+export function fetchMyPosts() {
+  return authRequest('/api/posts/my/posts', { method: 'GET' });
+}
+
+export function updatePost(id, postData) {
+  return authRequest(`/api/posts/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    payload: postData,
+  });
+}
+
+export function deletePost(id) {
+  return authRequest(`/api/posts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function toggleLikePost(id) {
+  return authRequest(`/api/posts/${encodeURIComponent(id)}/like`, {
+    method: 'POST',
+    payload: {},
+  });
+}
+
+export async function fetchComments(slug) {
+  const res = await fetch(apiUrl(`/api/comments/post/${encodeURIComponent(slug)}`), {
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: Failed to fetch comments`);
+  }
+  return await res.json();
+}
+
+export function postComment(payload) {
+  return authRequest('/api/comments', {
+    method: 'POST',
+    payload,
+  });
+}
