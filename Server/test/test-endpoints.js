@@ -11,7 +11,6 @@ const [
   mongooseModule,
   appModule,
   databaseModule,
-  migrationModule,
   userModule,
   postModule,
   sessionModule,
@@ -23,7 +22,6 @@ const [
     import('mongoose'),
     import('../src/app.js'),
     import('../src/config/database.js'),
-    import('../src/services/legacyDataMigration.js'),
     import('../src/models/User.js'),
     import('../src/models/Post.js'),
     import('../src/models/Session.js'),
@@ -34,7 +32,6 @@ const [
 const mongoose = mongooseModule.default;
 const { createApp } = appModule;
 const { connectDatabase, disconnectDatabase } = databaseModule;
-const { migrateLegacyJsonData } = migrationModule;
 const { User } = userModule;
 const { Post } = postModule;
 const { Session } = sessionModule;
@@ -57,7 +54,19 @@ async function runTests() {
   await connectDatabase(process.env.MONGODB_URI, { dbName: databaseName });
   await mongoose.connection.dropDatabase();
   await Promise.all([User.init(), Post.init(), Session.init()]);
-  await migrateLegacyJsonData();
+  await Post.create({
+    id: 'post-seed-future-1',
+    slug: 'the-future-of-editorial-publishing',
+    title: 'The Future of Editorial Publishing',
+    excerpt: 'Thoughts on calm digital publishing backed by MongoDB.',
+    content: 'Full editorial content stored in MongoDB.',
+    category: 'Technology',
+    categorySlug: 'technology',
+    tags: ['Publishing', 'Future'],
+    status: 'Published',
+    author: { id: 'seed-author-1', name: 'Seed Author', role: 'Author', avatar: '' },
+    publishedAt: new Date().toISOString(),
+  });
 
   const app = createApp({
     verifyGoogleToken: async (credential) => {
@@ -121,12 +130,6 @@ async function runTests() {
       providers.status === 200 && providers.body.providers.googleOAuthRedirect === true,
       'Auth providers endpoint reports available OAuth modes'
     );
-
-    const legacyUser = await User.findOne({ email: 'test1@example.com' }).select('+salt +passwordHash');
-    assertTest(Boolean(legacyUser?.salt && legacyUser.passwordHash), 'Legacy user password hashes are imported');
-    assertTest((await Post.countDocuments()) === 12, 'Existing JSON posts are imported into MongoDB');
-    await migrateLegacyJsonData();
-    assertTest((await Post.countDocuments()) === 12, 'Legacy JSON import is idempotent');
 
     const list = await request(app).get('/api/posts?search=future');
     assertTest(list.status === 200 && list.body.data.length > 0, 'Published post search remains available');

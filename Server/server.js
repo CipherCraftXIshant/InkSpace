@@ -1,11 +1,9 @@
 import { createApp } from './src/app.js';
 import { assertRuntimeConfig, config } from './src/config/env.js';
 import { connectDatabase, disconnectDatabase } from './src/config/database.js';
-import { migrateLegacyJsonData } from './src/services/legacyDataMigration.js';
 
 assertRuntimeConfig();
 await connectDatabase();
-await migrateLegacyJsonData();
 
 const app = createApp();
 

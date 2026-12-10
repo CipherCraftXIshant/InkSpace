@@ -46,7 +46,7 @@ jobs:
       - name: Verify backend syntax
         run: |
           node --check server.js
-          find src utils test -name '*.js' -exec node --check {} +
+          find src test -name '*.js' -exec node --check {} +
 
       - name: Run backend integration tests
         run: npm test

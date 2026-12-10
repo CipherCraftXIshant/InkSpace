@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Post, serializePost } from '../models/Post.js';
 import { AppError } from '../utils/errors.js';
-import { generateUniqueSlug, slugify } from '../../utils/httpHelpers.js';
+import { generateUniqueSlug, slugify } from '../utils/slugs.js';
 
 const isPublished = (post) =>
   typeof post.status === 'string' && post.status.toLowerCase() === 'published';
