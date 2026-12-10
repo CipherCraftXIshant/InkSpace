@@ -1,60 +1,90 @@
 import { User } from '../models/User.js';
 import { AppError } from '../utils/errors.js';
 import { config } from '../config/env.js';
-import { clearSessionCookie, verifySessionToken } from '../utils/session.js';
+import {
+  clearSessionCookie,
+  findActiveSession,
+  verifySessionToken,
+} from '../utils/session.js';
 
-function extractToken(request) {
+export function extractToken(request) {
   const cookieToken = request.cookies?.[config.cookieName];
-  if (cookieToken) return cookieToken;
+  if (cookieToken) return { token: cookieToken, fromCookie: true };
 
   const authHeader = request.headers.authorization;
   if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
     const bearer = authHeader.slice(7).trim();
-    if (bearer) return bearer;
+    if (bearer) return { token: bearer, fromCookie: false };
   }
 
-  return null;
+  return { token: null, fromCookie: false };
 }
 
-export async function authenticate(request, response, next) {
-  const token = extractToken(request);
-  if (!token) return next(new AppError(401, 'Authentication required.'));
+async function resolveAuthenticatedUser(token, fromCookie) {
+  const payload = verifySessionToken(token);
 
-  let payload;
-  try {
-    payload = verifySessionToken(token);
-  } catch {
-    if (request.cookies?.[config.cookieName]) {
-      clearSessionCookie(response);
+  // Any cookie session or token containing a session ID must exist in MongoDB Session store
+  if (fromCookie || payload.sid) {
+    const activeSession = await findActiveSession(token, payload);
+    if (!activeSession) {
+      return { user: null, session: null };
     }
-    return next(new AppError(401, 'Session is invalid or expired.'));
+    const user = await User.findById(payload.sub);
+    if (!user || user.status !== 'Active') {
+      return { user: null, session: null };
+    }
+    return { user, session: activeSession };
   }
 
   const user = await User.findById(payload.sub);
   if (!user || user.status !== 'Active') {
-    if (request.cookies?.[config.cookieName]) {
+    return { user: null, session: null };
+  }
+  return { user, session: null };
+}
+
+export async function authenticate(request, response, next) {
+  const { token, fromCookie } = extractToken(request);
+  if (!token) return next(new AppError(401, 'Authentication required.'));
+
+  let resolved;
+  try {
+    resolved = await resolveAuthenticatedUser(token, fromCookie);
+  } catch {
+    if (fromCookie) {
       clearSessionCookie(response);
     }
     return next(new AppError(401, 'Session is invalid or expired.'));
   }
 
-  request.user = user;
+  if (!resolved.user) {
+    if (fromCookie) {
+      clearSessionCookie(response);
+    }
+    return next(new AppError(401, 'Session is invalid or expired.'));
+  }
+
+  request.user = resolved.user;
+  request.session = resolved.session;
+  request.sessionToken = token;
   return next();
 }
 
 export async function optionalAuthenticate(request, response, next) {
-  const token = extractToken(request);
+  const { token, fromCookie } = extractToken(request);
   if (!token) {
     request.user = null;
+    request.session = null;
     return next();
   }
 
   try {
-    const payload = verifySessionToken(token);
-    const user = await User.findById(payload.sub);
-    request.user = user && user.status === 'Active' ? user : null;
+    const resolved = await resolveAuthenticatedUser(token, fromCookie);
+    request.user = resolved.user;
+    request.session = resolved.session;
   } catch {
     request.user = null;
+    request.session = null;
   }
 
   return next();

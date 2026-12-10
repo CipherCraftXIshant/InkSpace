@@ -14,8 +14,13 @@ import { validateOrigin } from './middleware/validateOrigin.js';
 export function createApp(options = {}) {
   const app = express();
 
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+    })
+  );
   app.use(cors({
     origin(origin, callback) {
       if (!origin || config.frontendOrigins.includes(origin)) {
@@ -56,7 +61,13 @@ export function createApp(options = {}) {
     });
   });
 
-  app.use('/api/auth', createAuthRoutes(options.verifyGoogleToken));
+  app.use(
+    '/api/auth',
+    createAuthRoutes({
+      verifyGoogleToken: options.verifyGoogleToken,
+      exchangeGoogleCode: options.exchangeGoogleCode,
+    })
+  );
   app.use('/api/posts', postRoutes);
   app.use('/api/comments', commentRoutes);
   app.use('/api/users', userRoutes);

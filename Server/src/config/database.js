@@ -6,12 +6,17 @@ export async function connectDatabase(uri = config.mongodbUri, options = {}) {
     throw new Error('MONGODB_URI is required to connect to MongoDB.');
   }
 
+  const isAtlas = uri.startsWith('mongodb+srv://');
+
   try {
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: isAtlas ? 10000 : 5000,
+      socketTimeoutMS: 45000,
+      maxPoolSize: 10,
       ...options,
     });
-    console.log(`MongoDB connected (${mongoose.connection.name}).`);
+    const mode = isAtlas ? 'MongoDB Atlas' : 'MongoDB';
+    console.log(`${mode} connected (${mongoose.connection.name}).`);
   } catch (error) {
     console.error('MongoDB connection failed:', error.message);
     throw error;
