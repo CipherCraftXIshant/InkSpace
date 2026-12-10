@@ -5,9 +5,13 @@ import { authLimiter } from '../middleware/authLimiter.js';
 import { validateRequest } from '../middleware/validateRequest.js';
 import { createAuthController } from '../controllers/authController.js';
 
-export function createAuthRoutes(verifyGoogleToken) {
+export function createAuthRoutes(authOptions) {
   const router = Router();
-  const controller = createAuthController(verifyGoogleToken);
+  const controller = createAuthController(authOptions);
+
+  router.get('/providers', controller.providers);
+  router.get('/google', authLimiter, controller.googleStart);
+  router.get('/google/callback', authLimiter, controller.googleCallback);
 
   router.post(
     '/register',
@@ -23,6 +27,7 @@ export function createAuthRoutes(verifyGoogleToken) {
     authLimiter,
     body('email').isString().trim().isEmail().isLength({ max: 254 }),
     body('password').isString().isLength({ min: 1, max: 128 }),
+    body('rememberMe').optional().isBoolean(),
     validateRequest,
     controller.login
   );
@@ -39,7 +44,7 @@ export function createAuthRoutes(verifyGoogleToken) {
     authenticate,
     body('fullName').optional().isString().trim().isLength({ min: 2, max: 100 }),
     body('profilePicture')
-      .optional()
+      .optional({ checkFalsy: true })
       .isURL({ protocols: ['https'], require_protocol: true })
       .withMessage('Profile picture must be an HTTPS URL.'),
     body('headline').optional().isString().trim().isLength({ max: 150 }),
@@ -48,6 +53,7 @@ export function createAuthRoutes(verifyGoogleToken) {
     controller.updateProfile
   );
   router.post('/logout', controller.logout);
+  router.post('/logout-all', authenticate, controller.logoutAll);
 
   return router;
 }
