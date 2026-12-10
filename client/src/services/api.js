@@ -1,7 +1,6 @@
 /**
  * InkSpace API Client
- * Facilitates communication between the React frontend and the Express backend.
- * Falls back gracefully if the backend is unreachable.
+ * Facilitates communication between the React frontend and the Express + MongoDB backend.
  */
 
 const API_BASE_URL = import.meta.env.VITE_API_URL?.replace(/\/+$/, '') ||
@@ -14,6 +13,11 @@ function apiUrl(path) {
   return `${API_BASE_URL}${path}`;
 }
 
+export function getGoogleOAuthStartUrl(redirectPath = '/dashboard') {
+  if (!API_BASE_URL) return '';
+  return `${API_BASE_URL}/api/auth/google?redirect=${encodeURIComponent(redirectPath)}`;
+}
+
 /**
  * Checks backend server connectivity.
  * @returns {Promise<{ online: boolean, data?: any }>}
@@ -22,7 +26,7 @@ export async function checkBackendHealth() {
   try {
     const res = await fetch(apiUrl('/api/health'), {
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(3000), // 3-second timeout
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return { online: false };
     const data = await res.json();
@@ -33,19 +37,21 @@ export async function checkBackendHealth() {
 }
 
 /**
- * Fetches published articles with search, category filtering, and pagination.
- *
- * @param {Object} options
- * @param {string} [options.search]
- * @param {string} [options.category]
- * @param {number} [options.page=1]
- * @param {number} [options.limit=6]
- * @returns {Promise<{ success: boolean, data: Array<any>, pagination: any }>}
+ * Fetches published articles with search, category filtering, sorting, and pagination.
  */
-export async function fetchPublishedPosts({ search = '', category = 'all', page = 1, limit = 6 } = {}) {
+export async function fetchPublishedPosts({
+  search = '',
+  category = 'all',
+  sortBy = 'newest',
+  featured = false,
+  page = 1,
+  limit = 6,
+} = {}) {
   const query = new URLSearchParams();
   if (search && search.trim()) query.set('search', search.trim());
   if (category && category !== 'all') query.set('category', category);
+  if (sortBy) query.set('sortBy', sortBy);
+  if (featured) query.set('featured', 'true');
   if (page) query.set('page', String(page));
   if (limit) query.set('limit', String(limit));
 
@@ -62,12 +68,10 @@ export async function fetchPublishedPosts({ search = '', category = 'all', page 
 
 /**
  * Fetches a single published post by slug from the backend.
- *
- * @param {string} slug
- * @returns {Promise<{ success: boolean, data: any }>}
  */
 export async function fetchPostBySlug(slug) {
   const res = await fetch(apiUrl(`/api/posts/${encodeURIComponent(slug)}`), {
+    credentials: 'include',
     headers: { Accept: 'application/json' },
   });
 
@@ -103,12 +107,16 @@ async function authRequest(endpoint, { method = 'POST', payload } = {}) {
   }
 
   if (!response.ok) {
-    const error = new Error(result.error || 'Authentication request failed.');
+    const error = new Error(result.error || 'Request failed.');
     error.status = response.status;
     throw error;
   }
 
   return result;
+}
+
+export function getAuthProviders() {
+  return authRequest('/api/auth/providers', { method: 'GET' });
 }
 
 export function registerAccount({ fullName, email, password }) {
@@ -121,9 +129,9 @@ export function registerAccount({ fullName, email, password }) {
   });
 }
 
-export function loginAccount({ email, password }) {
+export function loginAccount({ email, password, rememberMe = true }) {
   return authRequest('/api/auth/login', {
-    payload: { email, password },
+    payload: { email, password, rememberMe },
   });
 }
 
@@ -139,6 +147,10 @@ export function getCurrentSession() {
 
 export function logoutAccount() {
   return authRequest('/api/auth/logout', { payload: {} });
+}
+
+export function logoutAllDevices() {
+  return authRequest('/api/auth/logout-all', { payload: {} });
 }
 
 export function updateAccountProfile({ name, avatar, headline, bio }) {
@@ -164,6 +176,10 @@ export function fetchMyPosts() {
   return authRequest('/api/posts/my/posts', { method: 'GET' });
 }
 
+export function fetchPostById(id) {
+  return authRequest(`/api/posts/id/${encodeURIComponent(id)}`, { method: 'GET' });
+}
+
 export function updatePost(id, postData) {
   return authRequest(`/api/posts/${encodeURIComponent(id)}`, {
     method: 'PUT',
@@ -184,6 +200,17 @@ export function toggleLikePost(id) {
   });
 }
 
+export function fetchAllPostsAdmin() {
+  return authRequest('/api/posts/admin/all', { method: 'GET' });
+}
+
+export function toggleFeaturePostApi(id) {
+  return authRequest(`/api/posts/${encodeURIComponent(id)}/feature`, {
+    method: 'PATCH',
+    payload: {},
+  });
+}
+
 export async function fetchComments(slug) {
   const res = await fetch(apiUrl(`/api/comments/post/${encodeURIComponent(slug)}`), {
     headers: { Accept: 'application/json' },
@@ -199,4 +226,50 @@ export function postComment(payload) {
     method: 'POST',
     payload,
   });
+}
+
+export function fetchAdminComments(status = 'all') {
+  const query = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
+  return authRequest(`/api/comments${query}`, { method: 'GET' });
+}
+
+export function moderateAdminComment(id, { status, flagReason = '' }) {
+  return authRequest(`/api/comments/${encodeURIComponent(id)}/moderate`, {
+    method: 'PATCH',
+    payload: { status, flagReason },
+  });
+}
+
+export function deleteAdminCommentApi(id) {
+  return authRequest(`/api/comments/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function fetchAdminUsers({ role = 'all', search = '' } = {}) {
+  const query = new URLSearchParams();
+  if (role && role !== 'all') query.set('role', role);
+  if (search && search.trim()) query.set('search', search.trim());
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  return authRequest(`/api/users${suffix}`, { method: 'GET' });
+}
+
+export function updateAdminUserApi(id, { role, status }) {
+  return authRequest(`/api/users/${encodeURIComponent(id)}/role`, {
+    method: 'PATCH',
+    payload: {
+      ...(role !== undefined ? { role } : {}),
+      ...(status !== undefined ? { status } : {}),
+    },
+  });
+}
+
+export function deleteAdminUserApi(id) {
+  return authRequest(`/api/users/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function fetchAdminOverviewStats() {
+  return authRequest('/api/users/stats/overview', { method: 'GET' });
 }

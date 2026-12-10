@@ -14,6 +14,7 @@ export default function SignInPage() {
   const [searchParams] = useSearchParams();
   const redirectPath = searchParams.get('redirect') || '/dashboard';
   const notice = searchParams.get('notice');
+  const oauthError = searchParams.get('oauthError') || '';
   const { login } = useAuth();
 
   // Form State
@@ -24,7 +25,7 @@ export default function SignInPage() {
   // Validation & UI State
   const [errors, setErrors] = useState({});
   const [touched, setTouched] = useState({});
-  const [generalError, setGeneralError] = useState('');
+  const [generalError, setGeneralError] = useState(oauthError);
   const [isLoading, setIsLoading] = useState(false);
 
   // Validate fields
@@ -95,6 +96,7 @@ export default function SignInPage() {
       const result = await loginAccount({
         email: email.trim(),
         password,
+        rememberMe,
       });
 
       // Save the authenticated user's safe profile in the existing context.
@@ -281,6 +283,7 @@ export default function SignInPage() {
             <GoogleSignInButton
               onCredential={handleGoogleCredential}
               onError={setGeneralError}
+              redirectPath={redirectPath}
               disabled={isLoading}
             />
 

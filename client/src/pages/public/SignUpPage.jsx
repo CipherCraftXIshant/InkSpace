@@ -13,6 +13,7 @@ export default function SignUpPage() {
   const [searchParams] = useSearchParams();
   const redirectPath = searchParams.get('redirect') || '/dashboard/editor';
   const notice = searchParams.get('notice');
+  const oauthError = searchParams.get('oauthError') || '';
   const { login } = useAuth();
 
   // Form Fields
@@ -25,7 +26,7 @@ export default function SignUpPage() {
   // Validation & UI State
   const [errors, setErrors] = useState({});
   const [touched, setTouched] = useState({});
-  const [generalError, setGeneralError] = useState('');
+  const [generalError, setGeneralError] = useState(oauthError);
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
@@ -429,6 +430,7 @@ export default function SignUpPage() {
                 <GoogleSignInButton
                   onCredential={handleGoogleCredential}
                   onError={setGeneralError}
+                  redirectPath={redirectPath}
                   disabled={isLoading}
                 />
               </div>
