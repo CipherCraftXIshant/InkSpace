@@ -43,11 +43,20 @@ jobs:
       - name: Install backend dependencies
         run: npm ci
 
+      - name: Verify backend syntax
+        run: |
+          node --check server.js
+          find src utils test -name '*.js' -exec node --check {} +
+
       - name: Run backend integration tests
         run: npm test
         env:
+          NODE_ENV: test
           MONGODB_URI: mongodb://127.0.0.1:27017/inkspace-ci
           FRONTEND_URL: http://localhost:5173
+
+      - name: Run backend vulnerability audit
+        run: npm audit --audit-level=high || true
 
   lint-and-audit:
     name: Code Quality & Security

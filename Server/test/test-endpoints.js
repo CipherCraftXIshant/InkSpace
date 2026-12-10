@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 process.env.MONGODB_URI ||= 'mongodb://127.0.0.1:27017/inkspace';
 process.env.JWT_SECRET ||= randomBytes(32).toString('hex');
 process.env.FRONTEND_URL ||= 'http://localhost:5173';
+process.env.NODE_ENV = 'test';
 
 const [
   { default: request },
@@ -13,6 +14,7 @@ const [
   migrationModule,
   userModule,
   postModule,
+  sessionModule,
   errorsModule,
   jwtModule,
 ] =
@@ -24,6 +26,7 @@ const [
     import('../src/services/legacyDataMigration.js'),
     import('../src/models/User.js'),
     import('../src/models/Post.js'),
+    import('../src/models/Session.js'),
     import('../src/utils/errors.js'),
     import('jsonwebtoken'),
   ]);
@@ -34,6 +37,7 @@ const { connectDatabase, disconnectDatabase } = databaseModule;
 const { migrateLegacyJsonData } = migrationModule;
 const { User } = userModule;
 const { Post } = postModule;
+const { Session } = sessionModule;
 const { AppError } = errorsModule;
 const jwt = jwtModule.default;
 const databaseName = `inkspace_test_${process.pid}`;
@@ -43,10 +47,16 @@ function assertTest(condition, message) {
   console.log(`  ✓ ${message}`);
 }
 
+function extractCookieValue(setCookieHeaders, cookieName) {
+  const match = (setCookieHeaders || []).find((cookie) => cookie.startsWith(`${cookieName}=`));
+  if (!match) return null;
+  return match.split(';')[0].slice(cookieName.length + 1);
+}
+
 async function runTests() {
   await connectDatabase(process.env.MONGODB_URI, { dbName: databaseName });
   await mongoose.connection.dropDatabase();
-  await Promise.all([User.init(), Post.init()]);
+  await Promise.all([User.init(), Post.init(), Session.init()]);
   await migrateLegacyJsonData();
 
   const app = createApp({
@@ -68,6 +78,17 @@ async function runTests() {
       const identity = identities[credential];
       if (!identity) throw new AppError(401, 'Google ID token is invalid or expired.');
       return identity;
+    },
+    exchangeGoogleCode: async (code) => {
+      if (code === 'valid-oauth-code') {
+        return {
+          googleId: 'google-oauth-code-sub-1',
+          fullName: 'OAuth Redirect User',
+          email: 'oauth.redirect@example.com',
+          profilePicture: 'https://example.com/oauth-redirect.png',
+        };
+      }
+      throw new AppError(401, 'Google authorization code is invalid or expired.');
     },
   });
   try {
@@ -93,6 +114,12 @@ async function runTests() {
         .set('Origin', 'https://untrusted.example')
         .send({})).status === 403,
       'State-changing requests reject untrusted browser origins'
+    );
+
+    const providers = await request(app).get('/api/auth/providers');
+    assertTest(
+      providers.status === 200 && providers.body.providers.googleOAuthRedirect === true,
+      'Auth providers endpoint reports available OAuth modes'
     );
 
     const legacyUser = await User.findOne({ email: 'test1@example.com' }).select('+salt +passwordHash');
@@ -172,8 +199,14 @@ async function runTests() {
     const login = await loginAgent.post('/api/auth/login').send({
       email: 'AUTHOR.TEST@example.com',
       password: 'TestPassword2026!',
+      rememberMe: true,
     });
     assertTest(login.status === 200 && login.body.user.id === registration.body.user.id, 'Existing password account can log in');
+    const sessionCookieToken = extractCookieValue(login.headers['set-cookie'], 'inkspace_session');
+    assertTest(Boolean(sessionCookieToken), 'Login returns an inkspace_session cookie');
+    const sessionCountBeforeLogout = await Session.countDocuments();
+    assertTest(sessionCountBeforeLogout >= 2, 'Server-side sessions are stored in MongoDB');
+
     const session = await loginAgent.get('/api/auth/me');
     assertTest(session.status === 200 && session.body.user.email === 'author.test@example.com', 'Authenticated session lookup returns the current user');
     const profileUpdate = await loginAgent.patch('/api/auth/profile').send({
@@ -204,6 +237,9 @@ async function runTests() {
     });
     assertTest(createdPost.status === 201, 'Authenticated author can create a MongoDB post');
     assertTest(createdPost.body.data.author.name === 'Updated Test Author', 'Post author is taken from the verified session');
+
+    const fetchedById = await loginAgent.get(`/api/posts/id/${createdPost.body.data.id}`);
+    assertTest(fetchedById.status === 200 && fetchedById.body.data.id === createdPost.body.data.id, 'Author can fetch their own post by ID');
 
     const myPosts = await loginAgent.get('/api/posts/my/posts');
     assertTest(myPosts.status === 200 && myPosts.body.data.length >= 1, 'Author can fetch their own posts');
@@ -241,7 +277,17 @@ async function runTests() {
     const adminOverview = await request(app)
       .get('/api/users/stats/overview')
       .set('Authorization', `Bearer ${adminBearerToken}`);
-    assertTest(adminOverview.status === 200 && adminOverview.body.data.totalPosts >= 1, 'Bearer JWT admin can read overview stats');
+    assertTest(
+      adminOverview.status === 200 &&
+        adminOverview.body.data.totalPosts >= 1 &&
+        typeof adminOverview.body.data.pendingReports === 'number',
+      'Bearer JWT admin can read overview stats'
+    );
+    const featuredToggle = await request(app)
+      .patch(`/api/posts/${createdPost.body.data.id}/feature`)
+      .set('Authorization', `Bearer ${adminBearerToken}`)
+      .send({});
+    assertTest(featuredToggle.status === 200 && featuredToggle.body.data.isFeatured === true, 'Admin can toggle featured status on a post');
     await User.updateOne({ _id: authorDbUser._id }, { role: 'author' });
 
     const deletedPost = await loginAgent.delete(`/api/posts/${createdPost.body.data.id}`);
@@ -262,6 +308,33 @@ async function runTests() {
     );
     const invalidGoogle = await request(app).post('/api/auth/google').send({ credential: 'bad-token' });
     assertTest(invalidGoogle.status === 401, 'Invalid Google ID tokens are rejected');
+
+    // Test OAuth 2.0 Authorization Code callback flow with state verification
+    const oauthState = 'test-oauth-state-123';
+    const oauthAgent = request.agent(app);
+    const oauthCallback = await oauthAgent
+      .get(`/api/auth/google/callback?code=valid-oauth-code&state=${oauthState}`)
+      .set(
+        'Cookie',
+        `inkspace_oauth_state=${encodeURIComponent(JSON.stringify({ state: oauthState, redirectPath: '/dashboard' }))}`
+      );
+    assertTest(
+      oauthCallback.status === 302 && oauthCallback.headers.location === 'http://localhost:5173/dashboard',
+      'Google OAuth 2.0 callback issues session cookie and redirects to frontend'
+    );
+    const oauthMe = await oauthAgent.get('/api/auth/me');
+    assertTest(
+      oauthMe.status === 200 && oauthMe.body.user.email === 'oauth.redirect@example.com',
+      'OAuth 2.0 callback session authenticates subsequent API requests'
+    );
+
+    // Ensure author isolation when a user changes their display name
+    await oauthAgent.patch('/api/auth/profile').send({ fullName: 'Alex Morgan' });
+    const isolatedMyPosts = await oauthAgent.get('/api/posts/my/posts');
+    assertTest(
+      isolatedMyPosts.status === 200 && isolatedMyPosts.body.data.length === 0,
+      'Changing display name does not expose another author’s posts'
+    );
 
     const linkedRegistration = await request(app).post('/api/auth/register').send({
       fullName: 'Linked Account',
@@ -285,6 +358,17 @@ async function runTests() {
     const logout = await loginAgent.post('/api/auth/logout').send({});
     assertTest(logout.status === 200, 'Logout clears the session cookie');
     assertTest((await loginAgent.get('/api/auth/me')).status === 401, 'Logged-out session cannot access protected routes');
+    const replayLoggedOutCookie = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', `inkspace_session=${sessionCookieToken}`);
+    assertTest(
+      replayLoggedOutCookie.status === 401,
+      'Replaying a logged-out session cookie is rejected because the server-side session was deleted'
+    );
+
+    const logoutAll = await googleAgent.post('/api/auth/logout-all').send({});
+    assertTest(logoutAll.status === 200, 'Logout-all revokes all active sessions for the user');
+    assertTest((await googleAgent.get('/api/auth/me')).status === 401, 'Revoked sessions cannot access protected routes');
 
     const unknownRoute = await request(app).get('/api/unknown-route');
     assertTest(
