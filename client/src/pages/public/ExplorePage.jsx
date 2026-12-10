@@ -71,6 +71,7 @@ export default function ExplorePage() {
     fetchPublishedPosts({
       search: searchQuery,
       category: selectedCategory,
+      sortBy,
       page: currentPage,
       limit: ITEMS_PER_PAGE,
     })
@@ -98,7 +99,7 @@ export default function ExplorePage() {
     return () => {
       isCancelled = true;
     };
-  }, [searchQuery, selectedCategory, currentPage]);
+  }, [searchQuery, selectedCategory, sortBy, currentPage]);
 
   const categories = [
     { id: 'all', name: 'All Topics' },

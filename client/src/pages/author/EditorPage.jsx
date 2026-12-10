@@ -22,7 +22,7 @@ import {
   getAuthorPostById,
   saveAuthorPost,
 } from '../../utils/storage.js';
-import { createPost, updatePost } from '../../services/api.js';
+import { createPost, fetchPostById, updatePost } from '../../services/api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 
 // Curated high-res editorial cover presets
@@ -54,8 +54,9 @@ function EditorContent({ id }) {
   const navigate = useNavigate();
   const textareaRef = useRef(null);
 
-  // Check if editing an existing post
+  // Check if editing an existing post (local cache or MongoDB)
   const existingPost = useMemo(() => (id ? getAuthorPostById(id) : null), [id]);
+  const [loadedPostId, setLoadedPostId] = useState(existingPost?.id || null);
 
   // Form Fields
   const [title, setTitle] = useState(existingPost?.title || '');
@@ -80,6 +81,31 @@ function EditorContent({ id }) {
   const [errors, setErrors] = useState({});
   const [toastMessage, setToastMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    if (!id) return undefined;
+    let cancelled = false;
+    fetchPostById(id)
+      .then((res) => {
+        if (cancelled || !res?.success || !res.data) return;
+        const post = res.data;
+        setLoadedPostId(post.id);
+        setTitle(post.title || '');
+        setSlug(post.slug || '');
+        setExcerpt(post.excerpt || '');
+        setContent(post.content || '');
+        setCategory(post.category || 'Technology');
+        setCoverImage(post.coverImage || COVER_PRESETS[0].url);
+        setTags(Array.isArray(post.tags) ? post.tags : []);
+        setIsDirty(false);
+      })
+      .catch(() => {
+        // Fallback to localStorage draft if offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   // Unsaved changes listener for browser reload/exit
   useEffect(() => {
@@ -186,7 +212,7 @@ function EditorContent({ id }) {
     setIsSaving(true);
 
     const postPayload = {
-      id: id || existingPost?.id,
+      id: id || loadedPostId || existingPost?.id,
       title: title.trim(),
       slug: slug.trim() || slugify(title),
       excerpt: excerpt.trim(),
@@ -201,9 +227,10 @@ function EditorContent({ id }) {
 
     let serverSavedPost = null;
     try {
-      if (id && existingPost?.id) {
+      const targetId = id || loadedPostId || existingPost?.id;
+      if (targetId) {
         try {
-          const result = await updatePost(existingPost.id, postPayload);
+          const result = await updatePost(targetId, postPayload);
           serverSavedPost = result?.data || null;
         } catch (updateErr) {
           if (updateErr?.status === 404) {
@@ -218,8 +245,13 @@ function EditorContent({ id }) {
         serverSavedPost = result?.data || null;
       }
     } catch (apiError) {
-      // Keep graceful local fallback when backend is unreachable or editing local drafts
-      console.warn('Backend sync skipped, saving locally:', apiError.message);
+      if (apiError?.status) {
+        setIsSaving(false);
+        setToastMessage(apiError.message || 'Unable to save post to server.');
+        return;
+      }
+      // Keep graceful local fallback when backend is unreachable
+      console.warn('Backend unreachable, saving locally:', apiError.message);
     }
 
     const saved = saveAuthorPost({

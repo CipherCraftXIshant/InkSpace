@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Plus,
@@ -14,19 +14,44 @@ import {
   Calendar,
 } from 'lucide-react';
 import Button from '../../components/common/Button.jsx';
-import {
-  getAuthorPosts,
-  getAuthorStats,
-} from '../../utils/storage.js';
+import { getAuthorPosts } from '../../utils/storage.js';
+import { fetchMyPosts } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 
 export default function DashboardOverviewPage() {
   useDocumentTitle('Author Workspace');
   const { currentUser } = useAuth();
-  const user = currentUser || { name: 'Alex Morgan' };
-  const authorPosts = getAuthorPosts();
-  const stats = getAuthorStats();
+  const user = currentUser || { name: 'Author' };
+  const [authorPosts, setAuthorPosts] = useState([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchMyPosts()
+      .then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res.data)) {
+          setAuthorPosts(res.data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthorPosts(getAuthorPosts());
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const stats = useMemo(() => ({
+    totalPosts: authorPosts.length,
+    publishedPosts: authorPosts.filter((p) => p.status === 'Published').length,
+    draftsCount: authorPosts.filter((p) => p.status === 'Draft').length,
+    scheduledCount: authorPosts.filter((p) => p.status === 'Scheduled').length,
+    totalViews: authorPosts.reduce((sum, p) => sum + (p.views || 0), 0),
+    totalLikes: authorPosts.reduce((sum, p) => sum + (p.likes || 0), 0),
+  }), [authorPosts]);
+
   const recentPosts = authorPosts.slice(0, 5);
 
   const statCards = [

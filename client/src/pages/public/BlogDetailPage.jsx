@@ -47,7 +47,7 @@ function BlogDetailContent({ slug }) {
 
   const [fetchedArticle, setFetchedArticle] = useState(null);
   const [isLoadingArticle, setIsLoadingArticle] = useState(!initialLocalArticle);
-  const article = initialLocalArticle || fetchedArticle;
+  const article = fetchedArticle || initialLocalArticle;
 
   useDocumentTitle(article ? article.title : isLoadingArticle ? 'Loading Story...' : 'Story Not Found');
 
@@ -74,24 +74,21 @@ function BlogDetailContent({ slug }) {
     if (!slug) return undefined;
 
     let cancelled = false;
-    if (!initialLocalArticle) {
-      fetchPostBySlug(slug)
-        .then((res) => {
-          if (!cancelled && res?.success && res.data) {
-            setFetchedArticle(res.data);
-            setLikeCount(res.data.likes || 0);
-            setLiked(isLiked(res.data.id));
-            setBookmarked(isBookmarked(res.data.id));
-            setComments(getArticleComments(res.data.slug, res.data.comments || []));
-          }
-        })
-        .catch(() => {
-          // Article not found on backend either; empty state handles it
-        })
-        .finally(() => {
-          if (!cancelled) setIsLoadingArticle(false);
-        });
-    }
+    fetchPostBySlug(slug)
+      .then((res) => {
+        if (!cancelled && res?.success && res.data) {
+          setFetchedArticle(res.data);
+          setLikeCount(res.data.likes || 0);
+          setLiked(isLiked(res.data.id));
+          setBookmarked(isBookmarked(res.data.id));
+        }
+      })
+      .catch(() => {
+        // Fallback to initialLocalArticle if offline or unavailable
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingArticle(false);
+      });
 
     fetchComments(slug)
       .then((res) => {

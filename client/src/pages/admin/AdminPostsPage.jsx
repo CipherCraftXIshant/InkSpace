@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Search,
@@ -15,25 +15,61 @@ import {
   toggleFeaturePost,
   deleteAdminPost,
 } from '../../utils/storage.js';
+import {
+  deletePost,
+  fetchAllPostsAdmin,
+  toggleFeaturePostApi,
+} from '../../services/api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+
+function getPostAuthorName(post) {
+  if (typeof post?.author === 'object') return post.author?.name || 'Author';
+  return post?.author || 'Author';
+}
+
+function formatPostDate(dateVal) {
+  if (!dateVal) return '—';
+  const parsed = Date.parse(dateVal);
+  if (Number.isNaN(parsed)) return String(dateVal);
+  return new Date(parsed).toLocaleDateString();
+}
 
 export default function AdminPostsPage() {
   useDocumentTitle('Story Curation — Admin');
-  const [posts, setPosts] = useState(() => getAdminPosts());
+  const [posts, setPosts] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'featured' | 'Published' | 'Draft' | 'Scheduled'
   const [toastMessage, setToastMessage] = useState('');
   const [postToDelete, setPostToDelete] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAllPostsAdmin()
+      .then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res.data)) {
+          setPosts(res.data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPosts(getAdminPosts());
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Filtered stories
   const filteredPosts = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
 
     return posts.filter((post) => {
+      const authorName = getPostAuthorName(post);
       const matchesSearch =
         !q ||
         post.title.toLowerCase().includes(q) ||
-        (post.author && post.author.toLowerCase().includes(q)) ||
+        authorName.toLowerCase().includes(q) ||
         (post.category && post.category.toLowerCase().includes(q));
 
       let matchesStatus = true;
@@ -48,25 +84,54 @@ export default function AdminPostsPage() {
   }, [posts, searchQuery, statusFilter]);
 
   // Toggle Featured status
-  const handleToggleFeature = (post) => {
-    const updated = toggleFeaturePost(post.id);
-    setPosts(updated);
-    setToastMessage(
-      !post.isFeatured
-        ? `"${post.title}" is now featured on the homepage.`
-        : `"${post.title}" was unfeatured.`
-    );
-    setTimeout(() => setToastMessage(''), 3000);
+  const handleToggleFeature = async (post) => {
+    try {
+      const res = await toggleFeaturePostApi(post.id);
+      if (res?.data) {
+        setPosts((prev) => prev.map((p) => (p.id === post.id ? res.data : p)));
+      }
+      setToastMessage(
+        !post.isFeatured
+          ? `"${post.title}" is now featured on the homepage.`
+          : `"${post.title}" was unfeatured.`
+      );
+    } catch (error) {
+      if (!error.status) {
+        const updated = toggleFeaturePost(post.id);
+        setPosts(updated);
+        setToastMessage(
+          !post.isFeatured
+            ? `"${post.title}" is now featured locally.`
+            : `"${post.title}" was unfeatured locally.`
+        );
+      } else {
+        setToastMessage(error.message || 'Unable to update feature status.');
+      }
+    } finally {
+      setTimeout(() => setToastMessage(''), 3000);
+    }
   };
 
   // Confirm delete story
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!postToDelete) return;
-    const updated = deleteAdminPost(postToDelete.id);
-    setPosts(updated);
-    setToastMessage(`Story "${postToDelete.title}" removed from catalog.`);
-    setPostToDelete(null);
-    setTimeout(() => setToastMessage(''), 3000);
+    const target = postToDelete;
+    try {
+      await deletePost(target.id);
+      setPosts((prev) => prev.filter((p) => p.id !== target.id));
+      setToastMessage(`Story "${target.title}" removed from catalog.`);
+    } catch (error) {
+      if (!error.status) {
+        const updated = deleteAdminPost(target.id);
+        setPosts(updated);
+        setToastMessage(`Story "${target.title}" removed locally.`);
+      } else {
+        setToastMessage(error.message || 'Unable to delete story.');
+      }
+    } finally {
+      setPostToDelete(null);
+      setTimeout(() => setToastMessage(''), 3000);
+    }
   };
 
   const handleResetFilters = () => {
@@ -221,7 +286,7 @@ export default function AdminPostsPage() {
 
                     {/* Author */}
                     <td className="px-6 py-4 text-[#525252] dark:text-[#A1A1AA] font-medium whitespace-nowrap">
-                      {post.author}
+                      {getPostAuthorName(post)}
                     </td>
 
                     {/* Category */}
@@ -259,7 +324,7 @@ export default function AdminPostsPage() {
 
                     {/* Date */}
                     <td className="px-6 py-4 text-[#737373] dark:text-[#71717A] text-xs whitespace-nowrap">
-                      {post.publishedAt}
+                      {formatPostDate(post.publishedAt || post.createdAt)}
                     </td>
 
                     {/* Actions */}
@@ -324,7 +389,7 @@ export default function AdminPostsPage() {
               <p className="text-xs sm:text-sm text-[#666666] dark:text-[#A1A1AA] leading-relaxed mt-1.5">
                 Are you sure you want to permanently delete{' '}
                 <strong className="text-[#121212] dark:text-[#F4F4F6]">"{postToDelete.title}"</strong>{' '}
-                by {postToDelete.author}? This story will be purged from the catalog.
+                by {getPostAuthorName(postToDelete)}? This story will be purged from the catalog.
               </p>
             </div>
 

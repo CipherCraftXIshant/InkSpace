@@ -122,11 +122,17 @@ export default function DashboardSidebar({ onClose }) {
           onClick={onClose}
           className="pt-2 flex items-center gap-3 px-2 py-1.5 rounded-lg hover:bg-[#FAF9F5] dark:hover:bg-[#27272A] transition-colors group"
         >
-          <img
-            src={user.avatar}
-            alt={user.name}
-            className="w-8 h-8 rounded-full object-cover border border-[#ECECE8] dark:border-[#27272A] group-hover:border-[#121212] dark:group-hover:border-white"
-          />
+          {user.avatar ? (
+            <img
+              src={user.avatar}
+              alt={user.name}
+              className="w-8 h-8 rounded-full object-cover border border-[#ECECE8] dark:border-[#27272A] group-hover:border-[#121212] dark:group-hover:border-white"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-full bg-[#121212] dark:bg-white text-white dark:text-[#121212] text-xs font-semibold flex items-center justify-center border border-[#ECECE8] dark:border-[#27272A]">
+              {(user.name || 'A').charAt(0).toUpperCase()}
+            </div>
+          )}
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-[#121212] dark:text-[#F4F4F6] truncate group-hover:underline">
               {user.name}

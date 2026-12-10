@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   MessageSquare,
@@ -17,15 +17,59 @@ import {
   flagAdminComment,
   deleteAdminComment,
 } from '../../utils/storage.js';
+import {
+  deleteAdminCommentApi,
+  fetchAdminComments,
+  moderateAdminComment,
+} from '../../services/api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+
+function normalizeComment(comment) {
+  const authorName =
+    typeof comment.author === 'object' ? comment.author?.name || 'Reader' : comment.author || 'Reader';
+  const authorEmail =
+    typeof comment.author === 'object' ? comment.author?.email || '' : comment.authorEmail || '';
+  const articleSlug = comment.postSlug || comment.articleSlug || '';
+  const articleTitle = comment.articleTitle || articleSlug || 'Article';
+  const submittedAt =
+    comment.submittedAt ||
+    (comment.createdAt ? new Date(comment.createdAt).toLocaleDateString() : 'Just now');
+
+  return {
+    ...comment,
+    author: authorName,
+    authorEmail,
+    articleSlug,
+    articleTitle,
+    submittedAt,
+  };
+}
 
 export default function AdminCommentsPage() {
   useDocumentTitle('Comment Moderation — Admin');
-  const [comments, setComments] = useState(() => getAdminComments());
+  const [comments, setComments] = useState([]);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'Pending' | 'Flagged' | 'Approved'
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState('');
   const [commentToDelete, setCommentToDelete] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAdminComments()
+      .then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res.data)) {
+          setComments(res.data.map(normalizeComment));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setComments(getAdminComments().map(normalizeComment));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Tab counts
   const tabCounts = useMemo(() => {
@@ -54,27 +98,65 @@ export default function AdminCommentsPage() {
     });
   }, [comments, searchQuery, activeTab]);
 
-  const handleApprove = (id) => {
-    const updated = approveAdminComment(id);
-    setComments(updated);
-    setToastMessage('Comment approved and made visible to readers.');
-    setTimeout(() => setToastMessage(''), 3000);
+  const handleApprove = async (id) => {
+    try {
+      const res = await moderateAdminComment(id, { status: 'Approved', flagReason: '' });
+      if (res?.data) {
+        setComments((prev) => prev.map((c) => (c.id === id ? normalizeComment(res.data) : c)));
+      }
+      setToastMessage('Comment approved and made visible to readers.');
+    } catch (error) {
+      if (!error.status) {
+        setComments(approveAdminComment(id).map(normalizeComment));
+        setToastMessage('Comment approved locally.');
+      } else {
+        setToastMessage(error.message || 'Unable to approve comment.');
+      }
+    } finally {
+      setTimeout(() => setToastMessage(''), 3000);
+    }
   };
 
-  const handleFlag = (id) => {
-    const updated = flagAdminComment(id, 'Flagged by Moderator');
-    setComments(updated);
-    setToastMessage('Comment flagged for editorial violation.');
-    setTimeout(() => setToastMessage(''), 3000);
+  const handleFlag = async (id) => {
+    try {
+      const res = await moderateAdminComment(id, {
+        status: 'Flagged',
+        flagReason: 'Flagged by Moderator',
+      });
+      if (res?.data) {
+        setComments((prev) => prev.map((c) => (c.id === id ? normalizeComment(res.data) : c)));
+      }
+      setToastMessage('Comment flagged for editorial violation.');
+    } catch (error) {
+      if (!error.status) {
+        setComments(flagAdminComment(id, 'Flagged by Moderator').map(normalizeComment));
+        setToastMessage('Comment flagged locally.');
+      } else {
+        setToastMessage(error.message || 'Unable to flag comment.');
+      }
+    } finally {
+      setTimeout(() => setToastMessage(''), 3000);
+    }
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!commentToDelete) return;
-    const updated = deleteAdminComment(commentToDelete.id);
-    setComments(updated);
-    setToastMessage('Comment permanently purged.');
-    setCommentToDelete(null);
-    setTimeout(() => setToastMessage(''), 3000);
+    const targetId = commentToDelete.id;
+    try {
+      await deleteAdminCommentApi(targetId);
+      setComments((prev) => prev.filter((c) => c.id !== targetId));
+      setToastMessage('Comment permanently purged.');
+    } catch (error) {
+      if (!error.status) {
+        setComments(deleteAdminComment(targetId).map(normalizeComment));
+        setToastMessage('Comment purged locally.');
+      } else {
+        setToastMessage(error.message || 'Unable to delete comment.');
+      }
+    } finally {
+      setCommentToDelete(null);
+      setTimeout(() => setToastMessage(''), 3000);
+    }
   };
 
   const handleResetFilters = () => {

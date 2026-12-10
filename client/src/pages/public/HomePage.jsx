@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { Check, AlertCircle } from 'lucide-react';
 import Container from '../../components/common/Container.jsx';
@@ -7,6 +7,7 @@ import SectionHeading from '../../components/common/SectionHeading.jsx';
 import BlogCard from '../../components/blog/BlogCard.jsx';
 import CategoryCard from '../../components/blog/CategoryCard.jsx';
 import { MOCK_CATEGORIES, MOCK_ARTICLES } from '../../data/mockData.js';
+import { fetchPublishedPosts } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 
@@ -15,12 +16,33 @@ export default function HomePage() {
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
   const [emailError, setEmailError] = useState('');
+  const [articles, setArticles] = useState(MOCK_ARTICLES);
   const prefersReducedMotion = useReducedMotion();
   const { isAuthenticated } = useAuth();
 
-  const featuredMain = MOCK_ARTICLES[0];
-  const featuredSide = MOCK_ARTICLES.slice(1, 4);
-  const popularArticles = MOCK_ARTICLES.filter((a) => a.popular || a.views > 2000).slice(0, 4);
+  useEffect(() => {
+    let cancelled = false;
+    fetchPublishedPosts({ sortBy: 'popular', page: 1, limit: 12 })
+      .then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res.data) && res.data.length > 0) {
+          setArticles(res.data);
+        }
+      })
+      .catch(() => {
+        // Fallback to static mock catalogue when API is unreachable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const featuredPool = articles.filter((a) => a.isFeatured);
+  const featuredList = featuredPool.length >= 4 ? featuredPool : articles;
+  const featuredMain = featuredList[0];
+  const featuredSide = featuredList.slice(1, 4);
+  const popularArticles = articles
+    .filter((a) => a.popular || a.views > 2000 || !articles.some((x) => x.views > 2000))
+    .slice(0, 4);
 
   // Require user to register/login before writing blogs
   const writeDestination = isAuthenticated

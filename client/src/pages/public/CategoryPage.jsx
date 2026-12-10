@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Compass } from 'lucide-react';
 import Container from '../../components/common/Container.jsx';
 import BlogCard from '../../components/blog/BlogCard.jsx';
 import EmptyState from '../../components/common/EmptyState.jsx';
 import { MOCK_CATEGORIES, MOCK_ARTICLES } from '../../data/mockData.js';
+import { fetchPublishedPosts } from '../../services/api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 
 export default function CategoryPage() {
@@ -16,9 +17,32 @@ export default function CategoryPage() {
 
   useDocumentTitle(category ? `${category.name} Stories` : 'Category Not Found');
 
-  const articles = MOCK_ARTICLES.filter(
+  const fallbackArticles = MOCK_ARTICLES.filter(
     (a) => a.categorySlug.toLowerCase() === categorySlug?.toLowerCase()
   );
+  const [remoteData, setRemoteData] = useState({ slug: '', items: null });
+
+  useEffect(() => {
+    if (!categorySlug) return undefined;
+    let cancelled = false;
+    fetchPublishedPosts({ category: categorySlug, page: 1, limit: 24 })
+      .then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res.data)) {
+          setRemoteData({ slug: categorySlug, items: res.data });
+        }
+      })
+      .catch(() => {
+        // Retain fallback articles when offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [categorySlug]);
+
+  const articles =
+    remoteData.slug === categorySlug && Array.isArray(remoteData.items)
+      ? remoteData.items
+      : fallbackArticles;
 
   const otherCategories = MOCK_CATEGORIES.filter(
     (c) => c.slug.toLowerCase() !== categorySlug?.toLowerCase()

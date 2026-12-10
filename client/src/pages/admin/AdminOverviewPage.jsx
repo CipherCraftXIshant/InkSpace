@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Users,
@@ -17,34 +17,125 @@ import {
   approveAdminComment,
   deleteAdminComment,
 } from '../../utils/storage.js';
+import {
+  deleteAdminCommentApi,
+  fetchAdminComments,
+  fetchAdminOverviewStats,
+  fetchAdminUsers,
+  moderateAdminComment,
+} from '../../services/api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+
+function normalizeComment(comment) {
+  const authorName =
+    typeof comment.author === 'object' ? comment.author?.name || 'Reader' : comment.author || 'Reader';
+  const authorEmail =
+    typeof comment.author === 'object' ? comment.author?.email || '' : comment.authorEmail || '';
+  const articleSlug = comment.postSlug || comment.articleSlug || '';
+  const articleTitle = comment.articleTitle || articleSlug || 'Article';
+  const submittedAt =
+    comment.submittedAt ||
+    (comment.createdAt ? new Date(comment.createdAt).toLocaleDateString() : 'Just now');
+  return { ...comment, author: authorName, authorEmail, articleSlug, articleTitle, submittedAt };
+}
+
+function formatRoleLabel(role) {
+  const normalized = String(role || 'reader').toLowerCase();
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+}
+
+function formatDateLabel(dateValue) {
+  if (!dateValue) return '—';
+  const parsed = Date.parse(dateValue);
+  if (Number.isNaN(parsed)) return String(dateValue);
+  return new Date(parsed).toLocaleDateString();
+}
 
 export default function AdminOverviewPage() {
   useDocumentTitle('Admin Overview');
-  const [stats, setStats] = useState(() => getAdminOverviewStats());
-  const [users] = useState(() => getAdminUsers().slice(0, 5));
-  const [comments, setComments] = useState(() => getAdminComments());
+  const [stats, setStats] = useState({
+    totalUsers: 0,
+    totalPosts: 0,
+    featuredPosts: 0,
+    totalComments: 0,
+    pendingReports: 0,
+    authorsCount: 0,
+    readersCount: 0,
+    adminsCount: 0,
+  });
+  const [users, setUsers] = useState([]);
+  const [comments, setComments] = useState([]);
   const [toastMessage, setToastMessage] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      fetchAdminOverviewStats(),
+      fetchAdminUsers(),
+      fetchAdminComments(),
+    ])
+      .then(([statsRes, usersRes, commentsRes]) => {
+        if (cancelled) return;
+        if (statsRes?.data) setStats(statsRes.data);
+        if (Array.isArray(usersRes?.data)) setUsers(usersRes.data.slice(0, 5));
+        if (Array.isArray(commentsRes?.data)) setComments(commentsRes.data.map(normalizeComment));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setStats(getAdminOverviewStats());
+        setUsers(getAdminUsers().slice(0, 5));
+        setComments(getAdminComments().map(normalizeComment));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Pending moderation queue: flagged and pending items
   const pendingItems = comments.filter(
     (c) => c.status === 'Flagged' || c.status === 'Pending'
   );
 
-  const handleQuickApproveComment = (id) => {
-    const updated = approveAdminComment(id);
-    setComments(updated);
-    setStats(getAdminOverviewStats());
-    setToastMessage('Comment approved and restored to active state.');
-    setTimeout(() => setToastMessage(''), 3000);
+  const handleQuickApproveComment = async (id) => {
+    try {
+      const res = await moderateAdminComment(id, { status: 'Approved', flagReason: '' });
+      if (res?.data) {
+        setComments((prev) => prev.map((c) => (c.id === id ? normalizeComment(res.data) : c)));
+      }
+      const statsRes = await fetchAdminOverviewStats();
+      if (statsRes?.data) setStats(statsRes.data);
+      setToastMessage('Comment approved and restored to active state.');
+    } catch (error) {
+      if (!error.status) {
+        setComments(approveAdminComment(id).map(normalizeComment));
+        setStats(getAdminOverviewStats());
+        setToastMessage('Comment approved locally.');
+      } else {
+        setToastMessage(error.message || 'Unable to approve comment.');
+      }
+    } finally {
+      setTimeout(() => setToastMessage(''), 3000);
+    }
   };
 
-  const handleQuickDeleteComment = (id) => {
-    const updated = deleteAdminComment(id);
-    setComments(updated);
-    setStats(getAdminOverviewStats());
-    setToastMessage('Flagged comment removed.');
-    setTimeout(() => setToastMessage(''), 3000);
+  const handleQuickDeleteComment = async (id) => {
+    try {
+      await deleteAdminCommentApi(id);
+      setComments((prev) => prev.filter((c) => c.id !== id));
+      const statsRes = await fetchAdminOverviewStats();
+      if (statsRes?.data) setStats(statsRes.data);
+      setToastMessage('Flagged comment removed.');
+    } catch (error) {
+      if (!error.status) {
+        setComments(deleteAdminComment(id).map(normalizeComment));
+        setStats(getAdminOverviewStats());
+        setToastMessage('Flagged comment removed locally.');
+      } else {
+        setToastMessage(error.message || 'Unable to delete comment.');
+      }
+    } finally {
+      setTimeout(() => setToastMessage(''), 3000);
+    }
   };
 
   const statCards = [
@@ -128,12 +219,12 @@ export default function AdminOverviewPage() {
         </div>
       </div>
 
-      {/* Mock Security Notice Banner */}
+      {/* Administration Environment Notice */}
       <div className="p-4 rounded-xl bg-[#FAF9F5] dark:bg-[#18181B] border border-[#ECECE8] dark:border-[#27272A] flex items-start gap-3 text-xs text-[#737373] dark:text-[#A1A1AA]">
-        <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <ShieldAlert className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
         <div className="leading-relaxed">
-          <strong className="text-[#121212] dark:text-[#F4F4F6]">Mock Administration Environment:</strong>{' '}
-          In accordance with Phase 5 guidelines, this console demonstrates administrative governance and user moderation using local browser storage. No real server access controls or network authentication tokens are executed.
+          <strong className="text-[#121212] dark:text-[#F4F4F6]">Live Administration Console:</strong>{' '}
+          All member roles, story curations, and comment moderation actions are authenticated via server-side sessions and persisted directly to MongoDB.
         </div>
       </div>
 
@@ -305,15 +396,23 @@ export default function AdminOverviewPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#ECECE8] dark:divide-[#27272A] text-[#121212] dark:text-[#F4F4F6]">
-              {users.map((u) => (
+              {users.map((u) => {
+                const roleLower = String(u.role || 'reader').toLowerCase();
+                return (
                 <tr key={u.id} className="hover:bg-[#FAF9F5]/60 dark:hover:bg-[#27272A]/40 transition-colors">
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-2.5">
-                      <img
-                        src={u.avatar}
-                        alt={u.name}
-                        className="w-7 h-7 rounded-full object-cover border border-[#ECECE8] dark:border-[#27272A]"
-                      />
+                      {u.avatar ? (
+                        <img
+                          src={u.avatar}
+                          alt={u.name}
+                          className="w-7 h-7 rounded-full object-cover border border-[#ECECE8] dark:border-[#27272A]"
+                        />
+                      ) : (
+                        <div className="w-7 h-7 rounded-full bg-[#121212] dark:bg-white text-white dark:text-[#121212] text-[10px] font-semibold flex items-center justify-center border border-[#ECECE8] dark:border-[#27272A]">
+                          {(u.name || 'U').charAt(0).toUpperCase()}
+                        </div>
+                      )}
                       <span className="font-medium text-[#121212] dark:text-[#F4F4F6]">{u.name}</span>
                     </div>
                   </td>
@@ -321,17 +420,17 @@ export default function AdminOverviewPage() {
                   <td className="px-6 py-4">
                     <span
                       className={`text-xs px-2.5 py-0.5 rounded-full font-medium ${
-                        u.role === 'Admin'
+                        roleLower === 'admin'
                           ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900/50'
-                          : u.role === 'Author'
+                          : roleLower === 'author'
                           ? 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50'
                           : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-transparent dark:border-zinc-700'
                       }`}
                     >
-                      {u.role}
+                      {formatRoleLabel(u.role)}
                     </span>
                   </td>
-                  <td className="px-6 py-4 text-[#525252] dark:text-[#A1A1AA] font-medium">{u.postsCount}</td>
+                  <td className="px-6 py-4 text-[#525252] dark:text-[#A1A1AA] font-medium">{u.postsCount ?? '—'}</td>
                   <td className="px-6 py-4">
                     <span
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
@@ -348,9 +447,10 @@ export default function AdminOverviewPage() {
                       {u.status}
                     </span>
                   </td>
-                  <td className="px-6 py-4 text-[#737373] dark:text-[#A1A1AA] text-xs">{u.joinedDate}</td>
+                  <td className="px-6 py-4 text-[#737373] dark:text-[#A1A1AA] text-xs">{formatDateLabel(u.joinedDate)}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

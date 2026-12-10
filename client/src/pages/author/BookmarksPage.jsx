@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Bookmark, Trash2, ExternalLink, Clock } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState.jsx';
@@ -9,20 +9,40 @@ import {
   removeBookmark,
   getAuthorPosts,
 } from '../../utils/storage.js';
+import { fetchMyPosts, fetchPublishedPosts } from '../../services/api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 
 export default function BookmarksPage() {
   useDocumentTitle('Saved Bookmarks');
   const [bookmarkIds, setBookmarkIds] = useState(() => getBookmarks());
+  const [remotePosts, setRemotePosts] = useState([]);
   const [toastMessage, setToastMessage] = useState('');
 
-  // Collect all searchable articles from mock catalogue and author's own posts
+  useEffect(() => {
+    let cancelled = false;
+    Promise.allSettled([
+      fetchPublishedPosts({ limit: 50 }),
+      fetchMyPosts(),
+    ]).then(([pubRes, myRes]) => {
+      if (cancelled) return;
+      const merged = [
+        ...(pubRes.status === 'fulfilled' && Array.isArray(pubRes.value?.data) ? pubRes.value.data : []),
+        ...(myRes.status === 'fulfilled' && Array.isArray(myRes.value?.data) ? myRes.value.data : []),
+      ];
+      if (merged.length > 0) setRemotePosts(merged);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Collect all searchable articles from MongoDB, mock catalogue, and local posts
   const bookmarkedArticles = useMemo(() => {
-    const allArticles = [...MOCK_ARTICLES, ...getAuthorPosts()];
+    const allArticles = [...remotePosts, ...MOCK_ARTICLES, ...getAuthorPosts()];
     return bookmarkIds
       .map((id) => allArticles.find((a) => a.id === id))
       .filter(Boolean);
-  }, [bookmarkIds]);
+  }, [bookmarkIds, remotePosts]);
 
   const handleRemove = (articleId, title) => {
     const updated = removeBookmark(articleId);

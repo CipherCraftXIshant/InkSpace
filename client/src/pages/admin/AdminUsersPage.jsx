@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   Users,
@@ -17,13 +17,30 @@ import {
   updateAdminUser,
   deleteAdminUser,
 } from '../../utils/storage.js';
+import {
+  deleteAdminUserApi,
+  fetchAdminUsers,
+  updateAdminUserApi,
+} from '../../services/api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+
+function formatRoleLabel(role) {
+  const normalized = String(role || 'reader').toLowerCase();
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+}
+
+function formatDateLabel(dateValue) {
+  if (!dateValue) return '—';
+  const parsed = Date.parse(dateValue);
+  if (Number.isNaN(parsed)) return String(dateValue);
+  return new Date(parsed).toLocaleDateString();
+}
 
 export default function AdminUsersPage() {
   useDocumentTitle('User Management — Admin');
-  const [users, setUsers] = useState(() => getAdminUsers());
+  const [users, setUsers] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all'); // 'all' | 'Author' | 'Reader' | 'Admin'
+  const [roleFilter, setRoleFilter] = useState('all'); // 'all' | 'author' | 'reader' | 'admin'
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'Active' | 'Suspended'
   const [toastMessage, setToastMessage] = useState('');
 
@@ -31,6 +48,24 @@ export default function AdminUsersPage() {
   const [roleModalUser, setRoleModalUser] = useState(null);
   const [newSelectedRole, setNewSelectedRole] = useState('');
   const [confirmModalData, setConfirmModalData] = useState(null); // { type: 'suspend' | 'delete', user: {...} }
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAdminUsers()
+      .then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res.data)) {
+          setUsers(res.data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setUsers(getAdminUsers());
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Filtered users
   const filteredUsers = useMemo(() => {
@@ -42,7 +77,9 @@ export default function AdminUsersPage() {
         u.name.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q);
 
-      const matchesRole = roleFilter === 'all' || u.role === roleFilter;
+      const matchesRole =
+        roleFilter === 'all' ||
+        String(u.role || '').toLowerCase() === roleFilter.toLowerCase();
       const matchesStatus = statusFilter === 'all' || u.status === statusFilter;
 
       return matchesSearch && matchesRole && matchesStatus;
@@ -52,17 +89,31 @@ export default function AdminUsersPage() {
   // Open role modification modal
   const handleOpenRoleModal = (user) => {
     setRoleModalUser(user);
-    setNewSelectedRole(user.role);
+    setNewSelectedRole(String(user.role || 'author').toLowerCase());
   };
 
   // Save role change
-  const handleSaveRole = () => {
+  const handleSaveRole = async () => {
     if (!roleModalUser) return;
-    const updated = updateAdminUser(roleModalUser.id, { role: newSelectedRole });
-    setUsers(updated);
-    setRoleModalUser(null);
-    setToastMessage(`Updated ${roleModalUser.name}'s role to ${newSelectedRole}.`);
-    setTimeout(() => setToastMessage(''), 3000);
+    const targetRole = newSelectedRole.toLowerCase();
+    try {
+      const res = await updateAdminUserApi(roleModalUser.id, { role: targetRole });
+      if (res?.data) {
+        setUsers((prev) => prev.map((u) => (u.id === roleModalUser.id ? res.data : u)));
+      }
+      setToastMessage(`Updated ${roleModalUser.name}'s role to ${formatRoleLabel(targetRole)}.`);
+    } catch (error) {
+      if (!error.status) {
+        const updated = updateAdminUser(roleModalUser.id, { role: formatRoleLabel(targetRole) });
+        setUsers(updated);
+        setToastMessage(`Updated ${roleModalUser.name}'s role locally.`);
+      } else {
+        setToastMessage(error.message || 'Unable to update role.');
+      }
+    } finally {
+      setRoleModalUser(null);
+      setTimeout(() => setToastMessage(''), 3000);
+    }
   };
 
   // Open destructive confirm modal (suspend/activate or delete)
@@ -71,27 +122,49 @@ export default function AdminUsersPage() {
   };
 
   // Execute confirmed destructive action
-  const executeConfirmedAction = () => {
+  const executeConfirmedAction = async () => {
     if (!confirmModalData) return;
     const { type, user } = confirmModalData;
 
-    if (type === 'suspend') {
-      const newStatus = user.status === 'Active' ? 'Suspended' : 'Active';
-      const updated = updateAdminUser(user.id, { status: newStatus });
-      setUsers(updated);
-      setToastMessage(
-        newStatus === 'Suspended'
-          ? `Account for ${user.name} has been suspended.`
-          : `Account for ${user.name} has been reactivated.`
-      );
-    } else if (type === 'delete') {
-      const updated = deleteAdminUser(user.id);
-      setUsers(updated);
-      setToastMessage(`Account for ${user.name} was permanently removed.`);
+    try {
+      if (type === 'suspend') {
+        const newStatus = user.status === 'Active' ? 'Suspended' : 'Active';
+        try {
+          const res = await updateAdminUserApi(user.id, { status: newStatus });
+          if (res?.data) {
+            setUsers((prev) => prev.map((u) => (u.id === user.id ? res.data : u)));
+          }
+        } catch (error) {
+          if (!error.status) {
+            setUsers(updateAdminUser(user.id, { status: newStatus }));
+          } else {
+            throw error;
+          }
+        }
+        setToastMessage(
+          newStatus === 'Suspended'
+            ? `Account for ${user.name} has been suspended.`
+            : `Account for ${user.name} has been reactivated.`
+        );
+      } else if (type === 'delete') {
+        try {
+          await deleteAdminUserApi(user.id);
+          setUsers((prev) => prev.filter((u) => u.id !== user.id));
+        } catch (error) {
+          if (!error.status) {
+            setUsers(deleteAdminUser(user.id));
+          } else {
+            throw error;
+          }
+        }
+        setToastMessage(`Account for ${user.name} was permanently removed.`);
+      }
+    } catch (error) {
+      setToastMessage(error.message || 'Action failed.');
+    } finally {
+      setConfirmModalData(null);
+      setTimeout(() => setToastMessage(''), 3500);
     }
-
-    setConfirmModalData(null);
-    setTimeout(() => setToastMessage(''), 3500);
   };
 
   const handleResetFilters = () => {
@@ -161,9 +234,9 @@ export default function AdminUsersPage() {
                 className="bg-[#FAF9F5] dark:bg-[#202024] border border-[#E5E7EB] dark:border-[#27272A] text-xs text-[#121212] dark:text-[#F4F4F6] rounded-lg px-2.5 py-1.5 outline-hidden focus:border-[#121212] dark:focus:border-white/40 cursor-pointer"
               >
                 <option value="all">All Roles</option>
-                <option value="Author">Authors</option>
-                <option value="Reader">Readers</option>
-                <option value="Admin">Administrators</option>
+                <option value="author">Authors</option>
+                <option value="reader">Readers</option>
+                <option value="admin">Administrators</option>
               </select>
             </div>
 
@@ -215,16 +288,24 @@ export default function AdminUsersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECECE8] dark:divide-[#27272A] text-[#121212] dark:text-[#F4F4F6]">
-                {filteredUsers.map((u) => (
+                {filteredUsers.map((u) => {
+                  const roleLower = String(u.role || 'reader').toLowerCase();
+                  return (
                   <tr key={u.id} className="hover:bg-[#FAF9F5]/60 dark:hover:bg-[#27272A]/40 transition-colors">
                     {/* User Name & Avatar */}
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="flex items-center gap-3">
-                        <img
-                          src={u.avatar}
-                          alt={u.name}
-                          className="w-8 h-8 rounded-full object-cover border border-[#ECECE8] dark:border-[#27272A]"
-                        />
+                        {u.avatar ? (
+                          <img
+                            src={u.avatar}
+                            alt={u.name}
+                            className="w-8 h-8 rounded-full object-cover border border-[#ECECE8] dark:border-[#27272A]"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-full bg-[#121212] dark:bg-white text-white dark:text-[#121212] text-xs font-semibold flex items-center justify-center border border-[#ECECE8] dark:border-[#27272A]">
+                            {(u.name || 'U').charAt(0).toUpperCase()}
+                          </div>
+                        )}
                         <span className="font-medium text-[#121212] dark:text-[#F4F4F6]">{u.name}</span>
                       </div>
                     </td>
@@ -238,20 +319,20 @@ export default function AdminUsersPage() {
                     <td className="px-6 py-4 whitespace-nowrap">
                       <span
                         className={`text-xs px-2.5 py-0.5 rounded-full font-medium ${
-                          u.role === 'Admin'
+                          roleLower === 'admin'
                             ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900/50'
-                            : u.role === 'Author'
+                            : roleLower === 'author'
                             ? 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50'
                             : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-transparent dark:border-zinc-700'
                         }`}
                       >
-                        {u.role}
+                        {formatRoleLabel(u.role)}
                       </span>
                     </td>
 
                     {/* Published Stories */}
                     <td className="px-6 py-4 text-[#525252] dark:text-[#A1A1AA] font-medium whitespace-nowrap">
-                      {u.postsCount}
+                      {u.postsCount ?? '—'}
                     </td>
 
                     {/* Status */}
@@ -274,7 +355,7 @@ export default function AdminUsersPage() {
 
                     {/* Member Since */}
                     <td className="px-6 py-4 text-[#737373] dark:text-[#A1A1AA] text-xs whitespace-nowrap">
-                      {u.joinedDate}
+                      {formatDateLabel(u.joinedDate)}
                     </td>
 
                     {/* Actions */}
@@ -320,7 +401,8 @@ export default function AdminUsersPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -369,7 +451,7 @@ export default function AdminUsersPage() {
             </p>
 
             <div className="space-y-2">
-              {['Reader', 'Author', 'Admin'].map((r) => (
+              {['reader', 'author', 'admin'].map((r) => (
                 <label
                   key={r}
                   className={`flex items-center justify-between p-3 rounded-lg border cursor-pointer transition-colors ${
@@ -387,12 +469,14 @@ export default function AdminUsersPage() {
                       onChange={() => setNewSelectedRole(r)}
                       className="accent-[#121212] dark:accent-white"
                     />
-                    <span className="text-xs font-semibold text-[#121212] dark:text-[#F4F4F6]">{r}</span>
+                    <span className="text-xs font-semibold text-[#121212] dark:text-[#F4F4F6]">
+                      {formatRoleLabel(r)}
+                    </span>
                   </div>
                   <span className="text-[11px] text-[#737373] dark:text-[#A1A1AA]">
-                    {r === 'Admin'
+                    {r === 'admin'
                       ? 'Full Governance'
-                      : r === 'Author'
+                      : r === 'author'
                       ? 'Publish & Draft'
                       : 'Read & Comment'}
                   </span>

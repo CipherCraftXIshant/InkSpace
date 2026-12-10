@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Plus,
@@ -16,6 +16,7 @@ import {
 import Button from '../../components/common/Button.jsx';
 import EmptyState from '../../components/common/EmptyState.jsx';
 import { getAuthorPosts, deleteAuthorPost } from '../../utils/storage.js';
+import { deletePost, fetchMyPosts } from '../../services/api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 
 export default function DashboardPostsPage() {
@@ -23,10 +24,28 @@ export default function DashboardPostsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') || '';
 
-  const [posts, setPosts] = useState(() => getAuthorPosts());
+  const [posts, setPosts] = useState([]);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'published' | 'drafts' | 'scheduled'
   const [searchQuery, setSearchQuery] = useState(urlQuery);
   const [toastMessage, setToastMessage] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchMyPosts()
+      .then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res.data)) {
+          setPosts(res.data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPosts(getAuthorPosts());
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Delete modal state
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -82,14 +101,27 @@ export default function DashboardPostsPage() {
   };
 
   // Confirm delete action
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!postToDelete) return;
-    const updated = deleteAuthorPost(postToDelete.id);
-    setPosts(updated);
-    setDeleteModalOpen(false);
-    setToastMessage(`"${postToDelete.title}" was deleted.`);
-    setPostToDelete(null);
-    setTimeout(() => setToastMessage(''), 3500);
+    const target = postToDelete;
+    try {
+      await deletePost(target.id);
+      deleteAuthorPost(target.id);
+      setPosts((prev) => prev.filter((p) => p.id !== target.id));
+      setToastMessage(`"${target.title}" was deleted.`);
+    } catch (error) {
+      if (!error.status) {
+        const updated = deleteAuthorPost(target.id);
+        setPosts(updated);
+        setToastMessage(`"${target.title}" was deleted locally.`);
+      } else {
+        setToastMessage(error.message || 'Unable to delete article.');
+      }
+    } finally {
+      setDeleteModalOpen(false);
+      setPostToDelete(null);
+      setTimeout(() => setToastMessage(''), 3500);
+    }
   };
 
   const handleResetFilters = () => {
