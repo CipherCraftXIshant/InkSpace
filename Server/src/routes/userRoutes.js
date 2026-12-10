@@ -3,6 +3,7 @@ import { body } from 'express-validator';
 import { authenticate, requireRole } from '../middleware/authenticate.js';
 import { validateRequest } from '../middleware/validateRequest.js';
 import {
+  deleteUser,
   getAllUsers,
   getStatsOverview,
   updateUserRole,
@@ -22,5 +23,6 @@ router.patch(
   validateRequest,
   updateUserRole
 );
+router.delete('/:id', deleteUser);
 
 export default router;

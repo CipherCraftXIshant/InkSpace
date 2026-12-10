@@ -43,6 +43,7 @@ export async function createComment(request, response) {
     id: `comm-${randomUUID()}`,
     postId: post.id,
     postSlug: post.slug,
+    articleTitle: post.title,
     author,
     content,
     status: 'Approved',

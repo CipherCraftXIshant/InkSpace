@@ -39,6 +39,10 @@ export async function getPosts(request, response) {
     );
   }
 
+  if (request.query.featured === 'true') {
+    filtered = filtered.filter((post) => Boolean(post.isFeatured));
+  }
+
   const sortBy = request.query.sortBy || 'newest';
   filtered = filtered.filter(isPublished).sort((a, b) => {
     if (sortBy === 'popular') {
@@ -76,10 +80,7 @@ export async function getPosts(request, response) {
 
 export async function getMyPosts(request, response) {
   const posts = await Post.find({
-    $or: [
-      { 'author.id': request.user.id },
-      { 'author.name': request.user.fullName },
-    ],
+    'author.id': request.user.id,
   }).lean();
 
   const serialized = posts.map(serializePost).sort((a, b) => postDate(b) - postDate(a));
@@ -87,6 +88,48 @@ export async function getMyPosts(request, response) {
     success: true,
     count: serialized.length,
     data: serialized,
+  });
+}
+
+export async function getAllPostsAdmin(request, response) {
+  const posts = await Post.find({}).lean();
+  const serialized = posts.map(serializePost).sort((a, b) => postDate(b) - postDate(a));
+  return response.json({
+    success: true,
+    count: serialized.length,
+    data: serialized,
+  });
+}
+
+export async function getPostById(request, response) {
+  const post = await Post.findOne({ id: request.params.id }).lean();
+  if (!post) {
+    throw new AppError(404, 'Post not found.');
+  }
+
+  const isOwner = Boolean(post.author?.id && post.author.id === request.user.id);
+  const isAdmin = request.user.role === 'admin';
+  if (!isPublished(post) && !isOwner && !isAdmin) {
+    throw new AppError(403, 'You do not have permission to view this article.');
+  }
+
+  return response.json({ success: true, data: serializePost(post) });
+}
+
+export async function toggleFeaturePost(request, response) {
+  const post = await Post.findOne({ id: request.params.id });
+  if (!post) {
+    throw new AppError(404, 'Post not found.');
+  }
+
+  post.isFeatured = !Boolean(post.isFeatured);
+  post.set('updatedAt', new Date().toISOString());
+  await post.save();
+
+  return response.json({
+    success: true,
+    message: post.isFeatured ? 'Post marked as featured.' : 'Post removed from featured.',
+    data: serializePost(post),
   });
 }
 

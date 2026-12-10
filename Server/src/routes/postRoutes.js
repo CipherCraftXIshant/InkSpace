@@ -5,9 +5,12 @@ import { validateRequest } from '../middleware/validateRequest.js';
 import {
   createPost,
   deletePost,
+  getAllPostsAdmin,
   getMyPosts,
+  getPostById,
   getPostBySlug,
   getPosts,
+  toggleFeaturePost,
   toggleLikePost,
   updatePost,
 } from '../controllers/postController.js';
@@ -30,8 +33,11 @@ const postFieldValidations = [
 
 router.get('/', getPosts);
 router.get('/my/posts', authenticate, requireRole('author', 'admin'), getMyPosts);
+router.get('/admin/all', authenticate, requireRole('admin'), getAllPostsAdmin);
+router.get('/id/:id', authenticate, requireRole('author', 'admin'), getPostById);
 router.get('/:slug', optionalAuthenticate, getPostBySlug);
 router.post('/:id/like', optionalAuthenticate, toggleLikePost);
+router.patch('/:id/feature', authenticate, requireRole('admin'), toggleFeaturePost);
 
 router.post(
   '/',

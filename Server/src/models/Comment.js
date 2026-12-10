@@ -5,6 +5,7 @@ const commentSchema = new mongoose.Schema(
     id: { type: String, required: true, unique: true },
     postId: { type: String, required: true, index: true },
     postSlug: { type: String, required: true, lowercase: true, trim: true, index: true },
+    articleTitle: { type: String, default: '', trim: true },
     author: {
       id: { type: String, default: '' },
       name: { type: String, required: true, trim: true, maxlength: 100 },
